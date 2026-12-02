@@ -1,0 +1,20 @@
+MCP Switchboard lets you maintain one MCP server list per Paseo host and inject enabled servers into your agents when they start.
+
+## How it works
+
+When an interactive agent starts on a selected provider, Paseo passes the enabled servers from this list directly to that provider. Injection has been verified on `claude`, `codex`, `antigravity`, and `better-paseo-antigravity` (receiving and calling injected MCP tools).
+
+Switchboard only injects into providers selected in settings. Agents with the Bots label (`paseo-bots.bot`) and history-only opens are skipped. Switchboard never writes to native CLI configuration files.
+
+## Setup
+
+Open **Settings → Plugins → MCP Switchboard** to add, edit, enable, or disable stdio, HTTP, and SSE servers. You can also paste JSON (either an `mcpServers` object or a map of server names to configurations) to preview valid entries and automatically skip names already on your list.
+
+In the **Providers** section, select only providers that support MCP. Selecting an unsupported provider causes its agents to fail to start. Requires Paseo 0.18.2 or later.
+
+## Data, conflicts, and limitations
+
+- **Storage and data flow:** The server list and any tokens entered in headers or environment variables are stored in plain text on the daemon machine under `~/.paseo/plugin-settings/mcp-switchboard/` (mode `600`) and passed to the selected provider when an agent starts.
+- **Native config warnings:** Saving reads native configuration files for Claude Code, Codex, and Antigravity (read-only) and shows an advisory warning for matching names. In Claude Code, the injected server overrides a same-name entry in local config (such as `~/.claude.json`) so only one copy loads without error; the warning simply suggests keeping a server in one place.
+- **Agent and plugin name collisions:** Switchboard cannot see MCP servers saved on an individual agent or injected by other plugins. If a name collides with either, Paseo stops that agent from starting and names both sources in the error.
+- **Not supported yet:** OAuth browser sign-in (planned for the next release), connection testing, and writing back to native CLI config files.
