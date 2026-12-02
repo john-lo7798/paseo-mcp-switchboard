@@ -121,7 +121,7 @@ async function jsonResponse(response: Response): Promise<unknown> {
   return parseJson(Buffer.concat(chunks, size).toString("utf8"));
 }
 
-function httpTransport(config: HttpConfig, signal: AbortSignal): Transport {
+function httpTransport(config: HttpConfig, signal: AbortSignal, managed: boolean): Transport {
   let sessionId: string | null = null;
   function headers(version?: string) {
     const result = new Headers(config.headers);
@@ -148,6 +148,9 @@ function httpTransport(config: HttpConfig, signal: AbortSignal): Transport {
       if (!response.ok || message.id === undefined) {
         void response.body?.cancel().catch(() => {});
         if (response.status >= 300 && response.status < 400) throw new ProbeFailure("connect", "probeRedirect");
+        if (response.status === 403 && managed && response.headers.get("X-Switchboard-OAuth-Status") === "needs-login") {
+          throw new ProbeFailure("auth", "probeOAuthLogin", true);
+        }
         if (response.status === 401) {
           const challenge = (response.headers.get("WWW-Authenticate") ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
           const bearer = /(?:^|,)\s*Bearer(?:\s|,|$)/i.test(challenge);
@@ -248,7 +251,7 @@ function stdioTransport(config: StdioConfig, signal: AbortSignal, env: NodeJS.Pr
   };
 }
 
-export async function probeConnection(config: McpServerConfig, parent: AbortSignal, timeoutMs?: number): Promise<ProbeResult> {
+export async function probeConnection(config: McpServerConfig, parent: AbortSignal, timeoutMs?: number, managed = false): Promise<ProbeResult> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   if (config.type === "sse") return { ok: false, ms: elapsed(), stage: "unsupported", message: "probeSseUnsupported" };
@@ -269,7 +272,7 @@ export async function probeConnection(config: McpServerConfig, parent: AbortSign
 
   try {
     if (signal.aborted) throw new Error("aborted");
-    transport = config.type === "stdio" ? stdioTransport(config, signal, env, secrets) : httpTransport(config, signal);
+    transport = config.type === "stdio" ? stdioTransport(config, signal, env, secrets) : httpTransport(config, signal, managed);
     stage = "initialize";
     code = "probeInitializeFailed";
     const initialized = await transport.send({
@@ -296,8 +299,10 @@ export async function probeConnection(config: McpServerConfig, parent: AbortSign
     const toolNames = list.tools.slice(0, 50)
       .flatMap((tool) => isRecord(tool) && typeof tool.name === "string" ? [summary(tool.name)] : []);
     result = {
-      ok: true, ms: elapsed(), server, protocolVersion: summary(version), toolCount: list.tools.length,
-      hasMore: typeof list.nextCursor === "string" && list.nextCursor.length > 0, toolNames,
+      ok: true, ms: elapsed(), protocolVersion: summary(version), toolCount: list.tools.length,
+      hasMore: typeof list.nextCursor === "string" && list.nextCursor.length > 0,
+      // Managed upstreams may reflect a freshly rotated token in free-form metadata.
+      ...(!managed && { server, toolNames }),
     };
   } catch (error) {
     const failure = deadline.aborted ? new ProbeFailure("timeout", "probeTimedOut")

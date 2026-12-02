@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { isOAuthEndpoint, oauthResourceKey } from "./oauth-contracts.ts";
 
 export const DEFAULT_PROVIDERS = ["claude", "codex", "antigravity", "better-paseo-antigravity"];
 
@@ -36,15 +37,27 @@ const serverEntry = z.object({
   name: serverName,
   enabled: z.boolean(),
   config: McpServerConfig,
+  auth: z.literal("oauth").optional(),
 });
 export type ServerEntry = z.infer<typeof serverEntry>;
+export type OAuthEntry = ServerEntry & { auth: "oauth"; config: Extract<McpServerConfig, { type: "http" }> };
+
+export function isOAuthEntry(entry: ServerEntry): entry is OAuthEntry {
+  return entry.auth === "oauth" && entry.config.type === "http";
+}
 
 export const switchboardSettings = defineSettings({
   id: "switchboard",
   scope: "host",
   version: 1,
   schema: z.object({
-    servers: z.array(serverEntry).default([]),
+    servers: z.array(serverEntry.superRefine((entry, ctx) => {
+      if (entry.auth && (!isOAuthEntry(entry) || !isOAuthEndpoint(entry.config.url))) {
+        ctx.addIssue({ code: "custom", path: ["auth"], message: "oauthHttpsRequired" });
+      }
+    }).transform((entry) => isOAuthEntry(entry)
+      ? { ...entry, config: { ...entry.config, url: oauthResourceKey(entry.config.url) } }
+      : entry)).default([]),
     providers: z.array(z.string().trim().min(1)).default(DEFAULT_PROVIDERS),
   }).superRefine(({ servers }, ctx) => {
     const names = new Set<string>();
@@ -158,9 +171,17 @@ export function shouldSkipInjection(request: InjectionRequest): boolean {
   return request.purpose === "history" || Object.hasOwn(request.labels, "paseo-bots.bot");
 }
 
-export function selectInjection(request: InjectionRequest, settings: SwitchboardValues) {
+export function selectInjection(
+  request: InjectionRequest,
+  settings: SwitchboardValues,
+  resolveManaged?: (entry: OAuthEntry) => McpServerConfig | undefined,
+) {
   if (shouldSkipInjection(request) || !settings.providers.includes(request.provider)) return undefined;
 
-  const enabled = settings.servers.filter((entry) => entry.enabled);
-  return enabled.length ? Object.fromEntries(enabled.map(({ name, config }) => [name, config])) : undefined;
+  const enabled = settings.servers.flatMap((entry): [string, McpServerConfig][] => {
+    if (!entry.enabled) return [];
+    const config = isOAuthEntry(entry) ? resolveManaged?.(entry) : entry.config;
+    return config ? [[entry.name, config]] : [];
+  });
+  return enabled.length ? Object.fromEntries(enabled) : undefined;
 }

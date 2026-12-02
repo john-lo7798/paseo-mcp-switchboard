@@ -163,9 +163,8 @@ function Result({ result, theme }: { result: ProbeResult; theme: Theme }) {
   );
 }
 
-export function ProbeControl({ entry, saved, revision, busy, hostLabel, compact, theme, actions }: {
+export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme, actions }: {
   entry: ServerEntry;
-  saved?: ServerEntry;
   revision?: string;
   busy: boolean;
   hostLabel: string;
@@ -177,10 +176,9 @@ export function ProbeControl({ entry, saved, revision, busy, hostLabel, compact,
   const prepare = useRpc(prepareTestRpc);
   const [consent, setConsent] = useState<Intent | null>(null);
   const [run, setRun] = useState<Run | null>(null);
-  const unchanged = saved && JSON.stringify(entry) === JSON.stringify(saved);
-  const currentRun = unchanged && run?.revision === revision ? run : null;
+  const currentRun = run?.revision === revision ? run : null;
   const running = currentRun !== null && currentRun.result === undefined;
-  const canStart = unchanged && revision !== undefined && !busy && !running;
+  const canStart = revision !== undefined && !busy && !running;
   const input = currentRun?.input;
 
   useEffect(() => {
@@ -207,15 +205,12 @@ export function ProbeControl({ entry, saved, revision, busy, hostLabel, compact,
           disabled={!canStart}
           onPress={() => {
             if (!canStart) return;
-            const input = { name: saved.name, revision };
-            if (saved.config.type === "stdio") setConsent({ ...input, config: saved.config });
+            const input = { name: entry.name, revision };
+            if (entry.config.type === "stdio") setConsent({ ...input, config: entry.config });
             else start(input);
           }}
         />
       </View>
-      {revision !== undefined && !unchanged ? (
-        <Text style={{ color: theme.colors.foregroundMuted }}>{t("probeSaveFirst")}</Text>
-      ) : null}
       {currentRun?.result ? <Result result={currentRun.result} theme={theme} /> : null}
       {running ? (
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10 }} accessibilityLiveRegion="polite">

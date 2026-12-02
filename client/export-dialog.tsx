@@ -3,10 +3,10 @@ import { copyText, Modal, SettingsSelect, TextInput, useToast } from "@getpaseo/
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { exportRpc, type ExportFormat, type ExportResult } from "../shared/connection-contracts.ts";
-import { ActionButton, type Theme } from "./controls";
+import { ActionButton, Callout, type Theme } from "./controls";
 import { messages } from "./messages";
 
-export function ExportDialog({ theme, dirty, onClose }: { theme: Theme; dirty: boolean; onClose: () => void }) {
+export function ExportDialog({ theme, onClose }: { theme: Theme; onClose: () => void }) {
   const { t } = useTranslation(messages);
   const readExport = useRpc(exportRpc);
   const toast = useToast();
@@ -38,7 +38,6 @@ export function ExportDialog({ theme, dirty, onClose }: { theme: Theme; dirty: b
             setResponse(null);
             setFormat(next);
           }} />
-          {dirty ? <Text style={{ color: colors.foregroundMuted }}>{t("exportSavedOnly")}</Text> : null}
           {result === undefined ? <Text style={{ color: colors.foregroundMuted }}>{t("loading")}</Text> : null}
           {result === null ? <Text style={{ color: colors.statusDanger }}>{t("exportUnavailable")}</Text> : null}
           {result ? (
@@ -62,29 +61,25 @@ export function ExportDialog({ theme, dirty, onClose }: { theme: Theme; dirty: b
                   fontFamily: "monospace",
                 }}
               />
-              {result.skipped.length || result.notes.length ? (
+              {result.skipped.length ? (
                 <View style={{ gap: 4 }}>
                   {result.skipped.map(({ name, reason }) => (
                     <Text key={`skip-${name}`} style={{ color: colors.foregroundMuted }}>{t("entryIssue", { name, reason: t(reason) })}</Text>
                   ))}
-                  {result.notes.map(({ name, note }) => (
-                    <Text key={`note-${name}`} style={{ color: colors.foregroundMuted }}>{t("entryIssue", { name, reason: note })}</Text>
-                  ))}
                 </View>
               ) : null}
+              {result.notes.length ? (
+                <Callout theme={theme} tone="neutral">
+                  <Text style={{ color: colors.foreground, fontWeight: "600" }}>{t("exportOAuthNotice")}</Text>
+                  {result.notes.map(({ name, note }) => (
+                    <Text key={`note-${name}`} style={{ color: colors.foregroundMuted }}>{t("entryIssue", { name, reason: t(note, { name }) })}</Text>
+                  ))}
+                </Callout>
+              ) : null}
               {result.containsSecrets ? (
-                <View
-                  style={{
-                    backgroundColor: colors.surface1,
-                    borderLeftWidth: 3,
-                    borderLeftColor: colors.statusWarning,
-                    borderRadius: 6,
-                    paddingVertical: 8,
-                    paddingHorizontal: 10,
-                  }}
-                >
+                <Callout theme={theme} tone="warning">
                   <Text style={{ color: colors.statusWarning, fontWeight: "600" }}>{t("exportSecretWarning")}</Text>
-                </View>
+                </Callout>
               ) : null}
               <ActionButton theme={theme} label={t("exportCopy")} tone="primary" onPress={() => {
                 void copyText(result.text).then(

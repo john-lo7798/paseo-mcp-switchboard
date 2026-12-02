@@ -12,7 +12,7 @@ Paseo does not have built-in global MCP management, so each CLI (Claude Code, Co
 
 ## Installation
 
-Requires Paseo 0.18.2 or later with plugins enabled on the daemon (**Settings > Plugins > Enable plugins**). The daemon host must also have `npm` available; the install preparation step only installs a locked TOML parser (`smol-toml`) used to read Codex config for name-conflict checks.
+Requires Paseo 0.18.2 or later with plugins enabled on the daemon (**Settings > Plugins > Enable plugins**). The daemon host must also have `npm` available; the install preparation step only installs two locked packages: a TOML parser (`smol-toml`, used to read Codex config for name-conflict checks) and a zero-dependency OAuth client (`oauth4webapi`).
 
 Install from the Paseo plugin registry (available once published):
 
@@ -53,10 +53,18 @@ You can also install the plugin in the Paseo app under **Settings > Plugins**.
 ```
 
 4. Under **Providers**, select the providers that should receive injected servers. By default, `claude`, `codex`, `antigravity`, and `better-paseo-antigravity` are selected (all four have been verified to receive and call injected MCP tools).
-5. **Test connections:** Click **Test** on any saved HTTP or stdio server to verify connectivity and inspect the first page of tools. Testing a stdio server opens a confirmation dialog first (showing the host, command, arguments, and environment variable names); cancelling downloads and runs nothing. Legacy SSE tests are not supported.
-6. **Export configuration:** Click **Export configuration** to generate **Claude JSON**, **Codex TOML**, or **Antigravity JSON** from your saved, enabled servers for manual copying. Export never writes files to disk.
+5. **OAuth sign-in:** For remote Streamable HTTP MCP servers that support Dynamic Client Registration (such as Notion or Linear), turn on **OAuth sign-in** in the server editor (requires an HTTPS URL; `localhost`/`127.0.0.1` is allowed for local development), save the entry, then click **Sign in** and **Authorize in browser**.
+6. **Test connections:** Click **Test** on any saved HTTP or stdio server to verify connectivity and inspect the first page of tools. Testing a stdio server opens a confirmation dialog first (showing the host, command, arguments, and environment variable names); cancelling downloads and runs nothing. Legacy SSE tests are not supported.
+7. **Export configuration:** Click **Export configuration** to generate **Claude JSON**, **Codex TOML**, or **Antigravity JSON** from your saved, enabled servers for manual copying. Exported OAuth entries include only the upstream URL (no tokens), so you will sign in again in the target CLI. Export never writes files to disk.
 
 Changes apply to agents started or restarted after saving.
+
+## OAuth sign-in and local gateway
+
+- **How sign-in works (desktop vs. phone/remote):** Sign-in takes two clicks (**Sign in** → **Authorize in browser**). On the same machine as the daemon, approving in your browser redirects to `127.0.0.1` and completes automatically. On a phone or another computer, the page after approving will fail to load—that is expected. Copy the full URL from your browser's address bar, return to Paseo, expand **Signing in on another device?**, paste it, and click **Finish sign-in** (within 10 minutes).
+- **Local gateway:** Switchboard runs an HTTP gateway bound only to `127.0.0.1` inside the plugin process. Agents receive a local gateway URL and an HMAC-derived local bearer token rather than your real OAuth tokens. Real access and refresh tokens stay in the plugin process and refresh automatically. **Disconnect** immediately stops that server's open connections. **Clear all credentials** immediately stops all open OAuth connections. After you disable or delete an entry, the gateway rejects new requests to it. Open connections continue until they end.
+- **Credential storage:** OAuth credentials are stored on the daemon host at `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json` (`PASEO_HOME` defaults to `~/.paseo`; directory mode `700`, file mode `600`, unencrypted JSON). Switchboard assumes a single-user host: any process running as the same OS user (including agents) can read this file.
+- **Revocation and uninstall cleanup:** Switchboard only asks the authorization server to revoke tokens when you explicitly click **Disconnect** or **Clear all credentials**. Editing, renaming, disabling, or deleting an entry does not revoke remote access; unused authorizations appear under **OAuth credentials** so you can disconnect them manually. Uninstalling the plugin leaves `credentials.json` on disk—click **Clear all credentials** before uninstalling, or delete the file manually afterward.
 
 ## Rules and limitations
 
@@ -68,8 +76,8 @@ Changes apply to agents started or restarted after saving.
   - The save-time warning is there to help you avoid this; keep each server in one place.
 - **Unsupported providers:** Select only providers that support MCP. Selecting an unsupported provider causes its agents to fail to start.
 - **Data storage:** The server list and any tokens in headers or environment variables are stored in plain text on the daemon machine under `~/.paseo/plugin-settings/mcp-switchboard/` (mode `600`) and passed to selected providers when an agent starts.
-- **Connection testing:** Runs against saved settings only (save draft changes first). Stdio tests run the saved command on the daemon host (up to 60 seconds) and may download packages when using tools like `npx`, `uvx`, or `docker`; a confirmation dialog is always shown first, and cancelling downloads and runs nothing.
-- **Not supported yet:** OAuth browser sign-in, Composio integration, legacy SSE connection testing, and writing back to native CLI config files. OAuth (0.3.0) and Composio integration (0.4.0) are planned.
+- **Connection testing:** Runs against saved settings only. Stdio tests run the saved command on the daemon host (up to 60 seconds) and may download packages when using tools like `npx`, `uvx`, or `docker`; a confirmation dialog is always shown first, and cancelling downloads and runs nothing.
+- **Not supported yet:** Composio integration (planned for 0.4.0), OAuth and connection testing for legacy SSE, and writing back to native CLI config files.
 
 ## Development
 

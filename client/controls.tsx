@@ -1,8 +1,37 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { TextInput } from "@getpaseo/plugin/client/ui";
+import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 
 export type Theme = PluginSurfaceProps["theme"];
+
+export function Callout({ theme, tone = "neutral", surface = "surface1", alert = false, children }: {
+  theme: Theme;
+  tone?: "neutral" | "warning" | "danger";
+  surface?: "surface1" | "surface2";
+  alert?: boolean;
+  children: ReactNode;
+}) {
+  const { colors } = theme;
+  const accent = tone === "danger" ? colors.statusDanger
+    : tone === "warning" ? colors.statusWarning : colors.border;
+  return (
+    <View
+      accessibilityRole={alert ? "alert" : undefined}
+      style={{
+        backgroundColor: colors[surface],
+        borderLeftWidth: 3,
+        borderLeftColor: accent,
+        borderRadius: 6,
+        paddingVertical: 8,
+        paddingHorizontal: 10,
+        gap: 4,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
 
 export function ActionButton({ theme, label, accessibilityLabel, onPress, disabled, tone }: {
   theme: Theme;
@@ -38,10 +67,11 @@ export function ActionButton({ theme, label, accessibilityLabel, onPress, disabl
   );
 }
 
-export function Field({ theme, label, hint, value, onChangeText, multiline = false, disabled }: {
+export function Field({ theme, label, hint, placeholder, value, onChangeText, multiline = false, disabled }: {
   theme: Theme;
   label: string;
   hint?: string;
+  placeholder?: string;
   value: string;
   onChangeText: (value: string) => void;
   multiline?: boolean;
@@ -59,6 +89,8 @@ export function Field({ theme, label, hint, value, onChangeText, multiline = fal
         editable={!disabled}
         multiline={multiline}
         onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.foregroundMuted}
         spellCheck={false}
         style={{
           color: colors.foreground,

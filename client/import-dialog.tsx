@@ -6,30 +6,40 @@ import { parseImport, type ImportResult, type ServerEntry } from "../shared/swit
 import { ActionButton, Field, type Theme } from "./controls";
 import { messages } from "./messages";
 
-export function ImportDialog({ theme, open, names, onClose, onApply }: {
+export function ImportDialog({ theme, open, names, saving, onClose, onSave }: {
   theme: Theme;
   open: boolean;
   names: ReadonlySet<ServerEntry["name"]>;
+  saving: boolean;
   onClose: () => void;
-  onApply: (entries: ServerEntry[]) => void;
+  onSave: (entries: ServerEntry[]) => Promise<"dialogSaveError" | undefined>;
 }) {
   const { t } = useTranslation(messages);
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [saveError, setSaveError] = useState<"dialogSaveError" | undefined>();
   const importable = preview?.servers.filter(({ name }) => !names.has(name)) ?? [];
   const skipped = preview?.servers.filter(({ name }) => names.has(name)) ?? [];
   const { colors } = theme;
 
+  async function submit() {
+    if (saving || !importable.length) return;
+    setSaveError(undefined);
+    const failure = await onSave(importable);
+    if (failure) setSaveError(failure);
+  }
+
   return (
-    <Modal title={t("importJson")} open={open} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Modal title={t("importJson")} open={open} onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
       <Modal.Content>
         <Field
           theme={theme}
           label={t("json")}
           hint={t("jsonHint")}
           value={text}
-          onChangeText={(value) => { setText(value); setPreview(null); }}
+          onChangeText={(value) => { setText(value); setPreview(null); setSaveError(undefined); }}
           multiline
+          disabled={saving}
         />
         {preview ? (
           <View style={{ gap: 6 }} accessibilityLiveRegion="polite">
@@ -49,19 +59,20 @@ export function ImportDialog({ theme, open, names, onClose, onApply }: {
             ))}
           </View>
         ) : null}
+        {saveError ? <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>{t(saveError)}</Text> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {preview ? (
             <ActionButton
               theme={theme}
-              label={t("importValid")}
-              disabled={!importable.length}
-              onPress={() => onApply(importable)}
+              label={t(saving ? "saving" : "importValid")}
+              disabled={saving || !importable.length}
+              onPress={() => void submit()}
               tone="primary"
             />
           ) : (
-            <ActionButton theme={theme} label={t("preview")} onPress={() => setPreview(parseImport(text))} tone="primary" />
+            <ActionButton theme={theme} label={t("preview")} disabled={saving} onPress={() => { setSaveError(undefined); setPreview(parseImport(text)); }} tone="primary" />
           )}
-          <ActionButton theme={theme} label={t("cancel")} onPress={onClose} />
+          <ActionButton theme={theme} label={t("cancel")} disabled={saving} onPress={onClose} />
         </View>
       </Modal.Content>
     </Modal>

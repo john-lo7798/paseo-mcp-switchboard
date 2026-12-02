@@ -1,7 +1,7 @@
 {
   "name": "paseo-mcp-switchboard",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -34,6 +34,7 @@
     "zod": "^4.4.3"
   },
   "dependencies": {
+    "oauth4webapi": "3.8.9",
     "smol-toml": "1.9.1"
   }
 }

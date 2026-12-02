@@ -26,6 +26,7 @@ export const testSubscription = defineSubscription({
       "probeUnavailable", "probeRevisionChanged", "probeMissing", "probeInterrupted", "probeSseUnsupported",
       "probeSpawnFailed", "probeConnectFailed", "probeRedirect", "probeAuthRequired", "probeUnauthorized",
       "probeInitializeFailed", "probeProtocolUnsupported", "probeListFailed", "probeTimedOut",
+      "probeOAuthLogin", "probeOAuthDisabled",
     ]).optional(),
     needsLogin: z.boolean().optional(),
     stderrTail: z.string().optional(),
@@ -42,7 +43,7 @@ export const exportRpc = defineRpc({
     text: z.string(),
     containsSecrets: z.boolean(),
     skipped: z.array(z.object({ name: z.string(), reason: z.enum(["exportCodexSse", "exportAntigravitySse"]) })),
-    notes: z.array(z.object({ name: z.string(), note: z.string() })),
+    notes: z.array(z.object({ name: z.string(), note: z.enum(["exportOAuthClaude", "exportOAuthCodex", "exportOAuthAntigravity"]) })),
   }),
 });
 export type ExportFormat = z.infer<typeof exportFormat>;

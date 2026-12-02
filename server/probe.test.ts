@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rmdir, unlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -12,6 +12,10 @@ import contribute from "../index.server.ts";
 import { exportRpc, prepareTestRpc, testSubscription, type ProbeInput, type ProbeResult, type ProbeTarget } from "../shared/connection-contracts.ts";
 import { switchboardSettings, type McpServerConfig, type ServerEntry } from "../shared/switchboard.ts";
 import { probeConnection } from "./probe.ts";
+
+const paseoHome = await mkdtemp(join(tmpdir(), "switchboard-probe-home-"));
+process.env.PASEO_HOME = paseoHome;
+after(() => rmdir(paseoHome));
 
 async function httpFixture(t: TestContext, respond: (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void) {
   const server = createServer(async (req, res) => {

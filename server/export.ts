@@ -1,13 +1,15 @@
 import { stringify } from "smol-toml";
 import type { ExportFormat, ExportResult } from "../shared/connection-contracts.ts";
-import type { SwitchboardValues } from "../shared/switchboard.ts";
+import { isOAuthEntry, type SwitchboardValues } from "../shared/switchboard.ts";
 
 export function exportConfiguration(values: SwitchboardValues, format: ExportFormat): ExportResult {
   const entries: [string, object][] = [];
   const skipped: ExportResult["skipped"] = [];
+  const notes: ExportResult["notes"] = [];
   let containsSecrets = false;
 
-  for (const { name, enabled, config } of values.servers) {
+  for (const entry of values.servers) {
+    const { name, enabled, config } = entry;
     if (!enabled) continue;
     if (config.type === "sse" && format !== "claude") {
       skipped.push({ name, reason: format === "codex" ? "exportCodexSse" : "exportAntigravitySse" });
@@ -15,6 +17,12 @@ export function exportConfiguration(values: SwitchboardValues, format: ExportFor
     }
 
     const transport = format === "claude" ? { type: config.type } : {};
+    if (isOAuthEntry(entry)) {
+      entries.push([name, { ...transport, url: entry.config.url }]);
+      notes.push({ name, note: format === "claude" ? "exportOAuthClaude"
+        : format === "codex" ? "exportOAuthCodex" : "exportOAuthAntigravity" });
+      continue;
+    }
     if (config.type === "stdio") {
       const { command, args, env } = config;
       containsSecrets ||= env !== undefined;
@@ -31,5 +39,5 @@ export function exportConfiguration(values: SwitchboardValues, format: ExportFor
   const text = format === "codex"
     ? stringify({ mcp_servers: mcpServers })
     : JSON.stringify({ mcpServers }, null, 2);
-  return { text, containsSecrets, skipped, notes: [] };
+  return { text, containsSecrets, skipped, notes };
 }

@@ -6,28 +6,49 @@ import {
   useSettings,
   useTranslation,
 } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "react-native";
+import { oauthResourceKey, oauthStatusRpc } from "../shared/oauth-contracts.ts";
 import {
   DEFAULT_PROVIDERS,
+  isOAuthEntry,
+  isRecord,
   nativeConflictsRpc,
   type ServerEntry,
   switchboardSettings,
   type SwitchboardValues,
 } from "../shared/switchboard.ts";
-import { ActionButton, Field } from "./controls";
+import { ActionButton, Callout, Field } from "./controls";
 import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 import { messages } from "./messages";
+import { CredentialActions, OAuthActions, OAuthBadge } from "./oauth-panel";
 import { ProbeControl } from "./probe-control";
 import { ServerEditor } from "./server-editor";
 
 type SettingsSchema = typeof switchboardSettings.schema;
 type ReadySettings = Extract<SettingsState<SettingsSchema>, { status: "ready" }>;
-type Draft = Pick<ReadySettings, "values" | "revision">;
-type Dialog = { kind: "edit"; base: Draft; entry?: ServerEntry } | { kind: "import"; base: Draft };
+type Snapshot = Pick<ReadySettings, "values" | "revision">;
+type Dialog =
+  | { kind: "edit"; base: Snapshot; entry?: ServerEntry }
+  | { kind: "import"; base: Snapshot }
+  | { kind: "delete"; base: Snapshot; entry: ServerEntry; error?: "dialogSaveError" | "serverDeleteConflict" };
+
+function entrySnapshot(entry: ServerEntry) {
+  return JSON.stringify(entry, (_key, value: unknown) => isRecord(value)
+    ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+    : value);
+}
+
+const GRID_GAP = 12;
+
+function gridColumns(width: number) {
+  if (width >= 1200) return 3;
+  if (width >= 720) return 2;
+  return 1;
+}
 
 function serverSummary({ config }: ServerEntry) {
   if (config.type === "stdio") return `stdio · ${config.command}`;
@@ -45,13 +66,26 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const paseo = usePaseo();
   const toast = useToast();
   const checkNativeConflicts = useRpc(nativeConflictsRpc);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const readOAuth = useRpc(oauthStatusRpc);
+  const savingRef = useRef(false);
+  const [pendingValues, setPendingValues] = useState<SwitchboardValues | null>(null);
+  const [failedRevision, setFailedRevision] = useState<Snapshot["revision"] | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [providerId, setProviderId] = useState("");
+  const [listWidth, setListWidth] = useState(0);
   const ready = settings.status === "ready";
-  const base = draft ?? (ready ? settings : dialog?.base);
+  const base = ready ? settings : dialog?.base;
   const { colors } = theme;
+  const oauth = useQuery({
+    queryKey: ["switchboard", host.id, "oauth-status"],
+    enabled: ready,
+    queryFn: () => readOAuth({}),
+    refetchInterval: 2000,
+  });
+  const oauthStatus = ready && !oauth.isError ? oauth.data : undefined;
+  const oauthUnavailable = oauth.isError || oauthStatus?.settings === "unavailable";
+  const refreshOAuth = () => { void oauth.refetch(); };
 
   const available = useQuery({
     queryKey: ["switchboard", host.id, "available-providers"],
@@ -62,18 +96,10 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
     },
   });
   const save = useMutation({
-    mutationFn: async ({ values, revision }: Draft) => {
-      const [saved, nativeCheck] = await Promise.all([
-        settings.save(values, revision),
-        checkNativeConflicts({ names: values.servers.map(({ name }) => name) }).catch(() => null),
-      ]);
-      return { nativeCheck, saved };
-    },
-    onSuccess: ({ saved }) => {
-      if (!saved) return;
-      setDraft(null);
-      toast.show(t("saved"), { variant: "success" });
-    },
+    mutationFn: ({ values, revision }: Snapshot) => settings.save(values, revision),
+  });
+  const checkNative = useMutation({
+    mutationFn: (names: string[]) => checkNativeConflicts({ names }).catch(() => null),
   });
   const busy = !ready || save.isPending || settings.saving;
   const loading = settings.status === "loading";
@@ -87,33 +113,63 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   );
   if (!base) return readStatus;
 
-  const { values: baseValues, revision: baseRevision } = base;
-  const { servers, providers } = baseValues;
-  const savedServers = new Map(ready ? settings.values.servers.map((entry) => [entry.name, entry]) : []);
+  const baseValues = base.values;
+  const values = pendingValues ?? baseValues;
+  const { servers, providers } = values;
   const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
   const providerOptions = new Set([...known, ...providers]);
-  const nativeCheck = save.data?.nativeCheck;
+  const nativeCheck = checkNative.data;
+  const showSaveError = ready && (Boolean(settings.saveError) || failedRevision === settings.revision);
 
-  function stage(values: SwitchboardValues, revision = baseRevision) {
-    if (save.data) save.reset();
-    setDraft({ values, revision });
+  function matchesSavedEntry(original: ServerEntry) {
+    const current = baseValues.servers.find(({ name }) => name === original.name);
+    return current !== undefined && entrySnapshot(current) === entrySnapshot(original);
+  }
+
+  async function commit(nextValues: SwitchboardValues, options?: { optimistic?: boolean; toastOnError?: boolean }) {
+    if (!ready || savingRef.current || settings.saving) return false;
+    savingRef.current = true;
+    setFailedRevision(null);
+    if (options?.optimistic) setPendingValues(nextValues);
+    try {
+      const saved = await save.mutateAsync({ values: nextValues, revision: settings.revision });
+      if (saved) {
+        toast.show(t("saved"), { variant: "success" });
+        void oauth.refetch();
+        checkNative.mutate(nextValues.servers.map(({ name }) => name));
+        return true;
+      }
+      setFailedRevision(settings.revision);
+      if (options?.toastOnError) toast.show(t("saveError"), { variant: "error" });
+      return false;
+    } catch {
+      setFailedRevision(settings.revision);
+      if (options?.toastOnError) toast.show(t("saveError"), { variant: "error" });
+      return false;
+    } finally {
+      savingRef.current = false;
+      setPendingValues(null);
+    }
   }
 
   function updateProviders(provider: string, enabled: boolean) {
-    stage({
+    return commit({
       ...baseValues,
-      providers: enabled ? [...providers, provider] : providers.filter((id) => id !== provider),
-    });
+      providers: enabled ? [...baseValues.providers, provider] : baseValues.providers.filter((id) => id !== provider),
+    }, { optimistic: true, toastOnError: true });
   }
 
   function reload() {
-    setDraft(null);
+    setFailedRevision(null);
     setProviderId("");
     save.reset();
+    checkNative.reset();
     void settings.reload();
   }
 
   const requestedProvider = providerId.trim();
+  const columns = gridColumns(listWidth);
+  const cardWidth = columns === 1 ? ("100%" as const) : Math.floor((listWidth - GRID_GAP * (columns - 1)) / columns);
   const rowActions = {
     flexDirection: "row" as const,
     flexWrap: "wrap" as const,
@@ -122,59 +178,124 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   return (
     <View style={{ gap: layout.compact ? 16 : 24, backgroundColor: colors.surface0 }}>
       {readStatus}
+      {showSaveError ? (
+        <Callout theme={theme} tone="danger" alert>
+          <Text style={{ color: colors.statusDanger, fontWeight: "600" }}>{t("saveError")}</Text>
+          <ActionButton theme={theme} label={t("reload")} disabled={busy} onPress={reload} />
+        </Callout>
+      ) : null}
       <SettingsSection title={t("servers")}>
         {servers.length ? (
-          <SettingsCard>
-            {servers.map((entry) => (
-              <View key={entry.name}>
-                <SettingsSwitch
-                  label={entry.name}
-                  hint={serverSummary(entry)}
-                  value={entry.enabled}
-                  disabled={busy}
-                  onValueChange={(enabled) => stage({
-                    ...base.values,
-                    servers: servers.map((server) => server.name === entry.name ? { ...server, enabled } : server),
-                  })}
-                />
-                <ProbeControl
-                  entry={entry}
-                  saved={savedServers.get(entry.name)}
-                  revision={ready ? settings.revision : undefined}
-                  busy={busy}
-                  hostLabel={host.label}
-                  compact={layout.compact}
-                  theme={theme}
-                  actions={(
-                    <>
-                      <ActionButton
-                        theme={theme}
-                        label={t("edit")}
-                        accessibilityLabel={t("editNamed", { name: entry.name })}
-                        disabled={busy}
-                        onPress={() => setDialog({ kind: "edit", base, entry })}
-                      />
-                      <ActionButton
-                        theme={theme}
-                        label={t("remove")}
-                        accessibilityLabel={t("removeNamed", { name: entry.name })}
-                        disabled={busy}
-                        onPress={() => stage({ ...base.values, servers: servers.filter(({ name }) => name !== entry.name) })}
-                        tone="danger"
-                      />
-                    </>
-                  )}
-                />
-              </View>
-            ))}
-          </SettingsCard>
+          <View
+            testID="server-grid"
+            onLayout={(event) => {
+              const next = Math.floor(event.nativeEvent.layout.width);
+              if (next > 0 && next !== listWidth) setListWidth(next);
+            }}
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "flex-start",
+              gap: GRID_GAP,
+            }}
+          >
+            {servers.map((entry) => {
+              const managed = isOAuthEntry(entry);
+              const oauthEntry = managed && oauthStatus?.settings === "ready"
+                ? oauthStatus.entries.find((item) => item.name === entry.name && item.url === oauthResourceKey(entry.config.url))
+                : undefined;
+              return (
+                <View key={entry.name} testID="server-card" style={{ width: cardWidth, minWidth: 0 }}>
+                  <SettingsCard>
+                    <SettingsSwitch
+                      label={entry.name}
+                      value={entry.enabled}
+                      disabled={busy}
+                      onValueChange={(enabled) => {
+                        void commit({
+                          ...baseValues,
+                          servers: baseValues.servers.map((server) => server.name === entry.name ? { ...server, enabled } : server),
+                        }, { optimistic: true, toastOnError: true });
+                      }}
+                    />
+                    <View style={{ paddingHorizontal: 16, paddingBottom: 10, gap: 8 }}>
+                      <Text
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        style={{ color: colors.foregroundMuted, fontSize: 13 }}
+                      >
+                        {serverSummary(entry)}
+                      </Text>
+                      <OAuthBadge theme={theme} managed={managed} status={oauthEntry} loading={ready && (oauth.isPending || oauth.isFetching)} />
+                      {oauthEntry ? (
+                        <OAuthActions key={oauthEntry.pending?.expiresAt ?? oauthEntry.url} theme={theme} status={oauthEntry}
+                          disabled={busy || oauthStatus?.store === "corrupt"}
+                          refresh={refreshOAuth} />
+                      ) : null}
+                    </View>
+                    <ProbeControl
+                      entry={entry}
+                      revision={ready ? settings.revision : undefined}
+                      busy={busy}
+                      hostLabel={host.label}
+                      compact={layout.compact}
+                      theme={theme}
+                      actions={(
+                        <>
+                          <ActionButton
+                            theme={theme}
+                            label={t("edit")}
+                            accessibilityLabel={t("editNamed", { name: entry.name })}
+                            disabled={busy}
+                            onPress={() => setDialog({ kind: "edit", base, entry })}
+                          />
+                          <ActionButton
+                            theme={theme}
+                            label={t("remove")}
+                            accessibilityLabel={t("removeNamed", { name: entry.name })}
+                            disabled={busy}
+                            onPress={() => setDialog({ kind: "delete", base, entry })}
+                            tone="danger"
+                          />
+                        </>
+                      )}
+                    />
+                  </SettingsCard>
+                </View>
+              );
+            })}
+          </View>
         ) : <Text style={{ color: colors.foregroundMuted }}>{t("empty")}</Text>}
         <View style={rowActions}>
           <ActionButton theme={theme} label={t("addServer")} disabled={busy} onPress={() => setDialog({ kind: "edit", base })} />
           <ActionButton theme={theme} label={t("importJson")} disabled={busy} onPress={() => setDialog({ kind: "import", base })} />
           <ActionButton theme={theme} label={t("exportTitle")} disabled={busy} onPress={() => setExportOpen(true)} />
         </View>
+        {nativeCheck !== undefined ? (
+          <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
+            {nativeCheck?.conflicts.map(({ name, sources }) => (
+              <Text key={name} style={{ color: colors.statusWarning }}>
+                {t("nativeConflict", { name, sources: sources.join(", ") })}
+              </Text>
+            ))}
+            {nativeCheck?.unreadable.length ? (
+              <Text style={{ color: colors.statusWarning }}>
+                {t("nativeSourcesUnreadable", { sources: nativeCheck.unreadable.join(", ") })}
+              </Text>
+            ) : null}
+            {nativeCheck === null ? (
+              <Text style={{ color: colors.statusWarning }}>{t("nativeCheckFailed")}</Text>
+            ) : null}
+          </View>
+        ) : null}
       </SettingsSection>
+
+      {oauthStatus ? (
+        <SettingsSection title={t("oauthCredentials")}>
+          <CredentialActions theme={theme} status={oauthStatus} refresh={refreshOAuth} />
+        </SettingsSection>
+      ) : null}
+      {ready && oauthUnavailable ? <Text style={{ color: colors.statusWarning }}>{t("oauthStatusUnavailable")}</Text> : null}
 
       <SettingsSection title={t("providers")}>
         <Text style={{ color: colors.foregroundMuted }}>{t("providerHint")}</Text>
@@ -185,7 +306,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
                 label={provider}
                 value={providers.includes(provider)}
                 disabled={busy}
-                onValueChange={(enabled) => updateProviders(provider, enabled)}
+                onValueChange={(enabled) => { void updateProviders(provider, enabled); }}
               />
               {!known.has(provider) ? (
                 <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
@@ -194,7 +315,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
                     label={t("removeProvider")}
                     accessibilityLabel={t("removeNamed", { name: provider })}
                     disabled={busy}
-                    onPress={() => updateProviders(provider, false)}
+                    onPress={() => { void updateProviders(provider, false); }}
                   />
                 </View>
               ) : null}
@@ -207,70 +328,92 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
             theme={theme}
             label={t("addProvider")}
             disabled={busy || !requestedProvider || providers.includes(requestedProvider)}
-            onPress={() => { updateProviders(requestedProvider, true); setProviderId(""); }}
+            onPress={() => {
+              void updateProviders(requestedProvider, true).then((ok) => {
+                if (ok) setProviderId("");
+              });
+            }}
           />
         </View>
       </SettingsSection>
-
-      <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
-        {nativeCheck?.conflicts.map(({ name, sources }) => (
-          <Text key={name} style={{ color: colors.statusWarning }}>
-            {t("nativeConflict", { name, sources: sources.join(", ") })}
-          </Text>
-        ))}
-        {nativeCheck?.unreadable.length ? (
-          <Text style={{ color: colors.statusWarning }}>
-            {t("nativeSourcesUnreadable", { sources: nativeCheck.unreadable.join(", ") })}
-          </Text>
-        ) : null}
-        {nativeCheck === null ? (
-          <Text style={{ color: colors.statusWarning }}>{t("nativeCheckFailed")}</Text>
-        ) : null}
-        {settings.saveError ? <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>{t("saveError")}</Text> : null}
-        <View style={rowActions}>
-          <ActionButton
-            theme={theme}
-            label={t(settings.saving ? "saving" : save.isPending ? "checking" : "save")}
-            disabled={busy || !draft}
-            onPress={() => { if (ready && draft) save.mutate(draft); }}
-            tone="primary"
-          />
-          {ready && (draft || settings.saveError) ? (
-            <ActionButton theme={theme} label={t(draft ? "discardAndReload" : "reload")} disabled={busy} onPress={reload} />
-          ) : null}
-        </View>
-      </View>
 
       {dialog?.kind === "edit" ? (
         <ServerEditor
           theme={theme}
           open={ready}
           entry={dialog.entry}
-          names={new Set(dialog.base.values.servers.map(({ name }) => name))}
+          names={new Set(baseValues.servers.map(({ name }) => name))}
+          saving={busy}
           onClose={() => setDialog(null)}
-          onApply={(entry) => {
-            const { values, revision } = dialog.base;
+          onSave={async (entry) => {
+            if (dialog.entry && !matchesSavedEntry(dialog.entry)) return "serverEditConflict";
             const entries = dialog.entry
-              ? values.servers.map((server) => server.name === dialog.entry?.name ? entry : server)
-              : [...values.servers, entry];
-            stage({ ...values, servers: entries }, revision);
-            setDialog(null);
+              ? baseValues.servers.map((server) => server.name === dialog.entry?.name ? entry : server)
+              : [...baseValues.servers, entry];
+            const ok = await commit({ ...baseValues, servers: entries });
+            if (ok) setDialog(null);
+            else return "dialogSaveError";
           }}
         />
       ) : dialog?.kind === "import" ? (
         <ImportDialog
           theme={theme}
           open={ready}
-          names={new Set(dialog.base.values.servers.map(({ name }) => name))}
+          names={new Set(baseValues.servers.map(({ name }) => name))}
+          saving={busy}
           onClose={() => setDialog(null)}
-          onApply={(entries) => {
-            const { values, revision } = dialog.base;
-            stage({ ...values, servers: [...values.servers, ...entries] }, revision);
-            setDialog(null);
+          onSave={async (entries) => {
+            const ok = await commit({ ...baseValues, servers: [...baseValues.servers, ...entries] });
+            if (ok) setDialog(null);
+            else return "dialogSaveError";
           }}
         />
+      ) : dialog?.kind === "delete" ? (
+        <Modal
+          title={t("removeNamed", { name: dialog.entry.name })}
+          open={ready}
+          onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}
+        >
+          <Modal.Content>
+            <Text style={{ color: colors.foreground }}>{t("removeConfirmBody", { name: dialog.entry.name })}</Text>
+            {dialog.error ? <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>{t(dialog.error)}</Text> : null}
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 8,
+                borderTopWidth: 1,
+                borderTopColor: colors.border,
+                paddingTop: 12,
+              }}
+            >
+              <ActionButton
+                theme={theme}
+                label={t(busy ? "saving" : "remove")}
+                tone="danger"
+                disabled={busy || dialog.error === "serverDeleteConflict"}
+                onPress={() => {
+                  if (busy || dialog.error === "serverDeleteConflict") return;
+                  if (!matchesSavedEntry(dialog.entry)) {
+                    setDialog({ ...dialog, error: "serverDeleteConflict" });
+                    return;
+                  }
+                  setDialog({ ...dialog, error: undefined });
+                  void commit({
+                    ...baseValues,
+                    servers: baseValues.servers.filter(({ name }) => name !== dialog.entry.name),
+                  }).then((ok) => {
+                    if (ok) setDialog(null);
+                    else setDialog((current) => current?.kind === "delete" ? { ...current, error: "dialogSaveError" } : current);
+                  });
+                }}
+              />
+              <ActionButton theme={theme} label={t("cancel")} disabled={busy} onPress={() => setDialog(null)} />
+            </View>
+          </Modal.Content>
+        </Modal>
       ) : null}
-      {exportOpen && ready ? <ExportDialog theme={theme} dirty={draft !== null} onClose={() => setExportOpen(false)} /> : null}
+      {exportOpen && ready ? <ExportDialog theme={theme} onClose={() => setExportOpen(false)} /> : null}
     </View>
   );
 }
