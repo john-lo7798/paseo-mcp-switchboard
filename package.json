@@ -1,7 +1,7 @@
 {
   "name": "paseo-mcp-switchboard",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test server/*.test.ts"
+    "test": "node --experimental-test-module-mocks --import tsx --test server/*.test.ts tests/*.test.mjs"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.18.2",
@@ -28,7 +28,12 @@
     "@types/react": "~19.2.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
+    "react-test-renderer": "19.1.0",
+    "tsx": "4.23.15",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
+  },
+  "dependencies": {
+    "smol-toml": "1.9.1"
   }
 }

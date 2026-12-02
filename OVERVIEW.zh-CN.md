@@ -15,6 +15,6 @@ MCP 总控台让你在每台 Paseo 主机上维护一份 MCP 服务器清单，�
 ## 数据、重名与限制
 
 - **存储与数据流向：** 服务器清单以及请求头、环境变量里的 token 会以明文存在 daemon 机器的插件设置文件里（`~/.paseo/plugin-settings/mcp-switchboard/`，权限 `600`），启动 agent 时交给对应的 provider，不会写入各 CLI 的原生配置。
-- **原生配置同名提示：** 保存时会只读检查 daemon 机器上 Claude Code、Codex 和 Antigravity 的原生配置，遇到同名条目会给出提示。在 Claude Code 中实测，插件注入的版本会覆盖本地配置（如 `~/.claude.json`）里的同名 MCP，只加载一份且不报错，因此该提示只是建议只留一处。
+- **原生配置同名提示：** 保存时会只读检查 daemon 机器上 Claude Code、Codex 和 Antigravity 的原生配置，遇到同名条目会给出提示。同名时四种已实测的 provider 都只加载一份且不报错，但生效的版本不同：在 `claude`（`~/.claude.json`，含全局和项目级）和 `codex`（`~/.codex/config.toml`）中，插件注入的版本生效；在 `antigravity` 和 `better-paseo-antigravity`（`~/.gemini/config/mcp_config.json`）中，原生配置里的版本生效，插件清单中的同名条目会被悄悄忽略（例如在插件里换了 token，Antigravity 的 agent 仍会用旧值）。保存时的同名提示正是为了避免这种情况，建议同名服务器只留一处。
 - **与 agent 存档或其他插件重名：** 插件看不到 agent 存档里自带的 MCP，也看不到其他插件注入的 MCP；如果与它们重名，Paseo 会让该 agent 启动失败，并在报错中写明双方来源。
 - **暂不支持：** OAuth 浏览器登录（计划在下一版支持）、连接测试、写回各 CLI 的原生配置。

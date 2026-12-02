@@ -13,7 +13,6 @@ import { Text, View } from "react-native";
 import {
   DEFAULT_PROVIDERS,
   nativeConflictsRpc,
-  type NativeConflict,
   type ServerEntry,
   switchboardSettings,
   type SwitchboardValues,
@@ -35,22 +34,11 @@ function serverSummary({ config }: ServerEntry) {
 }
 
 export function SwitchboardScreen(props: PluginSurfaceProps) {
-  const settings = useSettings(switchboardSettings);
-  const { t } = useTranslation(messages);
-  if (settings.status === "ready") return <SettingsEditor key={props.host.id} {...props} settings={settings} />;
-
-  const loading = settings.status === "loading";
-  return (
-    <View style={{ gap: 12 }} accessibilityLiveRegion="polite">
-      <Text style={{ color: loading ? props.theme.colors.foregroundMuted : props.theme.colors.statusDanger }}>
-        {t(loading ? "loading" : settings.status === "invalid" ? "invalidSettings" : "readError")}
-      </Text>
-      {!loading ? <ActionButton theme={props.theme} label={t("reload")} onPress={() => void settings.reload()} /> : null}
-    </View>
-  );
+  return <SettingsEditor key={props.host.id} {...props} />;
 }
 
-function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & { settings: ReadySettings }) {
+function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
+  const settings = useSettings(switchboardSettings);
   const { t } = useTranslation(messages);
   const paseo = usePaseo();
   const toast = useToast();
@@ -58,30 +46,25 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [providerId, setProviderId] = useState("");
-  const base = draft ?? settings;
-  const { servers, providers } = base.values;
+  const ready = settings.status === "ready";
+  const base = draft ?? (ready ? settings : dialog?.base);
   const { colors } = theme;
 
   const available = useQuery({
     queryKey: ["switchboard", host.id, "available-providers"],
+    enabled: ready,
     queryFn: async () => {
       const result = await paseo.providers.listAvailable();
       return result.providers.filter(({ available }) => available).map(({ provider }) => provider);
     },
   });
-  const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
-  const providerOptions = new Set([...known, ...providers]);
-
   const save = useMutation({
     mutationFn: async ({ values, revision }: Draft) => {
-      let conflicts: NativeConflict[] | null = null;
-      try {
-        conflicts = await checkNativeConflicts({ names: values.servers.map(({ name }) => name) });
-      } catch {
-        // A failed lookup should not prevent saving.
-      }
-      const saved = await settings.save(values, revision);
-      return { conflicts, saved };
+      const [saved, nativeCheck] = await Promise.all([
+        settings.save(values, revision),
+        checkNativeConflicts({ names: values.servers.map(({ name }) => name) }).catch(() => null),
+      ]);
+      return { nativeCheck, saved };
     },
     onSuccess: ({ saved }) => {
       if (!saved) return;
@@ -89,16 +72,32 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
       toast.show(t("saved"), { variant: "success" });
     },
   });
-  const busy = save.isPending || settings.saving;
+  const busy = !ready || save.isPending || settings.saving;
+  const loading = settings.status === "loading";
+  const readStatus = ready ? null : (
+    <View style={{ gap: 12 }} accessibilityLiveRegion="polite">
+      <Text style={{ color: loading ? colors.foregroundMuted : colors.statusDanger }}>
+        {t(loading ? "loading" : settings.status === "invalid" ? "invalidSettings" : "readError")}
+      </Text>
+      {!loading ? <ActionButton theme={theme} label={t("reload")} onPress={() => void settings.reload()} /> : null}
+    </View>
+  );
+  if (!base) return readStatus;
 
-  function stage(values: SwitchboardValues, revision = base.revision) {
+  const { values: baseValues, revision: baseRevision } = base;
+  const { servers, providers } = baseValues;
+  const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
+  const providerOptions = new Set([...known, ...providers]);
+  const nativeCheck = save.data?.nativeCheck;
+
+  function stage(values: SwitchboardValues, revision = baseRevision) {
     if (save.data) save.reset();
     setDraft({ values, revision });
   }
 
   function updateProviders(provider: string, enabled: boolean) {
     stage({
-      ...base.values,
+      ...baseValues,
       providers: enabled ? [...providers, provider] : providers.filter((id) => id !== provider),
     });
   }
@@ -118,6 +117,7 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
   };
   return (
     <View style={{ gap: layout.compact ? 16 : 24, backgroundColor: colors.surface0 }}>
+      {readStatus}
       <SettingsSection title={t("servers")}>
         {servers.length ? (
           <SettingsCard>
@@ -197,12 +197,17 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
       </SettingsSection>
 
       <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
-        {save.data?.conflicts?.map(({ name, sources }) => (
+        {nativeCheck?.conflicts.map(({ name, sources }) => (
           <Text key={name} style={{ color: colors.statusWarning }}>
             {t("nativeConflict", { name, sources: sources.join(", ") })}
           </Text>
         ))}
-        {save.data?.conflicts === null ? (
+        {nativeCheck?.unreadable.length ? (
+          <Text style={{ color: colors.statusWarning }}>
+            {t("nativeSourcesUnreadable", { sources: nativeCheck.unreadable.join(", ") })}
+          </Text>
+        ) : null}
+        {nativeCheck === null ? (
           <Text style={{ color: colors.statusWarning }}>{t("nativeCheckFailed")}</Text>
         ) : null}
         {settings.saveError ? <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>{t("saveError")}</Text> : null}
@@ -211,10 +216,10 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
             theme={theme}
             label={t(settings.saving ? "saving" : save.isPending ? "checking" : "save")}
             disabled={busy || !draft}
-            onPress={() => { if (draft) save.mutate(draft); }}
+            onPress={() => { if (ready && draft) save.mutate(draft); }}
             tone="primary"
           />
-          {draft || settings.saveError ? (
+          {ready && (draft || settings.saveError) ? (
             <ActionButton theme={theme} label={t(draft ? "discardAndReload" : "reload")} disabled={busy} onPress={reload} />
           ) : null}
         </View>
@@ -223,6 +228,7 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
       {dialog?.kind === "edit" ? (
         <ServerEditor
           theme={theme}
+          open={ready}
           entry={dialog.entry}
           names={new Set(dialog.base.values.servers.map(({ name }) => name))}
           onClose={() => setDialog(null)}
@@ -238,6 +244,7 @@ function SettingsEditor({ theme, layout, host, settings }: PluginSurfaceProps & 
       ) : dialog?.kind === "import" ? (
         <ImportDialog
           theme={theme}
+          open={ready}
           names={new Set(dialog.base.values.servers.map(({ name }) => name))}
           onClose={() => setDialog(null)}
           onApply={(entries) => {

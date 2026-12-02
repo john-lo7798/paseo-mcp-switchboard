@@ -84,6 +84,69 @@ test("distinguishes invalid JSON from a JSON value that is not a server map", ()
   }
 });
 
+test("rejects a direct import with repeated server names as a whole", () => {
+  const result = parseImport('{"same":{"command":"first"},"valid":{"command":"ok"},"same":{"command":"last"}}');
+  assert.deepEqual(result, { servers: [], issues: [{ name: "same", reason: "duplicateImportName" }] });
+});
+
+test("rejects repeated decoded names in the wrapped server map", () => {
+  const result = parseImport(String.raw`{"mcpServers":{
+    "same":{"command":"first"},
+    "s\u0061me":{"command":"last"},
+    "valid":{"command":"ok"}
+  }}`);
+  assert.deepEqual(result, { servers: [], issues: [{ name: "same", reason: "duplicateImportName" }] });
+});
+
+test("rejects repeated mcpServers wrappers and reports duplicates in earlier wrappers", () => {
+  for (const lastWrapper of ['{"api":{"command":"example"}}', "null"]) {
+    const result = parseImport(`{
+      "mcpServers":{"db":{"command":"first"},"db":{"command":"last"}},
+      "mcpServers":${lastWrapper}
+    }`);
+    assert.deepEqual(result, {
+      servers: [],
+      issues: [
+        { name: "db", reason: "duplicateImportName" },
+        { name: "mcpServers", reason: "duplicateImportName" },
+      ],
+    });
+  }
+});
+
+test("only checks duplicate keys at the selected server map level", () => {
+  const result = parseImport(String.raw`{
+    "before":{"same":1,"same":2},
+    "mcpServers":{"same":{"command":"example","args":["{ \"same\": 3 }"],"env":{"KEY":"a","KEY":"b"}}},
+    "after":{"same":1,"same":2}
+  }`);
+  assert.deepEqual(result, {
+    servers: [{ name: "same", enabled: true, config: {
+      type: "stdio", command: "example", args: ['{ "same": 3 }'], env: { KEY: "b" },
+    } }],
+    issues: [],
+  });
+});
+
+test("wrapped imports validate each entry even when names match MCP config fields", () => {
+  const result = parseImport(JSON.stringify({ mcpServers: {
+    type: "not-a-transport",
+    command: { command: "example" },
+    url: { url: "https://example.test/mcp" },
+    broken: false,
+  } }));
+  assert.deepEqual(result, {
+    servers: [
+      { name: "command", enabled: true, config: { type: "stdio", command: "example" } },
+      { name: "url", enabled: true, config: { type: "http", url: "https://example.test/mcp" } },
+    ],
+    issues: [
+      { name: "type", reason: "invalidConfig" },
+      { name: "broken", reason: "invalidConfig" },
+    ],
+  });
+});
+
 const entry: ServerEntry = { name: "Example_1-a", enabled: true, config: { type: "stdio", command: "example" } };
 
 test("provides host defaults and accepts a valid name", () => {

@@ -59,12 +59,16 @@ export const switchboardSettings = defineSettings({
 export type SwitchboardValues = z.infer<typeof switchboardSettings.schema>;
 
 const nativeConflict = z.object({ name: z.string(), sources: z.array(z.string()) });
-export type NativeConflict = z.infer<typeof nativeConflict>;
+const nativeConflictReport = z.object({
+  conflicts: z.array(nativeConflict),
+  unreadable: z.array(z.string()),
+});
+export type NativeConflictReport = z.infer<typeof nativeConflictReport>;
 
 export const nativeConflictsRpc = defineRpc({
   name: "switchboard.native-conflicts",
   input: z.object({ names: z.array(serverName) }),
-  output: z.array(nativeConflict),
+  output: nativeConflictReport,
 });
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -73,9 +77,44 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 type ImportIssue =
   | { reason: "invalidJson" | "invalidMap" }
-  | { name: string; reason: "invalidName" | "reservedName" | "invalidConfig" };
+  | { name: string; reason: "invalidName" | "reservedName" | "invalidConfig" | "duplicateImportName" };
 
 export type ImportResult = { servers: ServerEntry[]; issues: ImportIssue[] };
+
+function parseConfig(raw: unknown) {
+  const config = isRecord(raw) && raw.type === undefined
+    ? { ...raw, type: typeof raw.command === "string" ? "stdio" : typeof raw.url === "string" ? "http" : undefined }
+    : raw;
+  return McpServerConfig.safeParse(config);
+}
+
+function duplicateImportNames(text: string, wrapped: boolean): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  let depth = 0;
+  let inWrappedMap = false;
+  let seenWrapper = false;
+
+  // JSON.parse has validated the text. Scan strings and delimiters to recover
+  // keys that it overwrote, without inspecting keys inside server configs.
+  for (const [token, quoted, colon] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}\[\]]/g)) {
+    if (token === "{" || token === "[") depth++;
+    else if (token === "}" || token === "]") depth--;
+    else if (colon && wrapped && depth === 1) {
+      inWrappedMap = JSON.parse(quoted) === "mcpServers";
+      if (inWrappedMap) {
+        if (seenWrapper) duplicates.add("mcpServers");
+        seenWrapper = true;
+        seen.clear();
+      }
+    } else if (colon && (wrapped ? depth === 2 && inWrappedMap : depth === 1)) {
+      const name: string = JSON.parse(quoted);
+      if (seen.has(name)) duplicates.add(name);
+      seen.add(name);
+    }
+  }
+  return duplicates;
+}
 
 export function parseImport(text: string): ImportResult {
   let root: unknown;
@@ -86,11 +125,13 @@ export function parseImport(text: string): ImportResult {
   }
 
   if (!isRecord(root)) return { servers: [], issues: [{ reason: "invalidMap" }] };
-  const wrapped = root.mcpServers;
   // A direct map can also have a server whose name is "mcpServers".
-  const looksLikeConfig = isRecord(wrapped)
-    && [wrapped.type, wrapped.command, wrapped.url].some((value) => typeof value === "string");
-  const entries = Object.hasOwn(root, "mcpServers") && !looksLikeConfig ? wrapped : root;
+  const wrapped = Object.hasOwn(root, "mcpServers") && !parseConfig(root.mcpServers).success;
+  const duplicates = duplicateImportNames(text, wrapped);
+  if (duplicates.size) {
+    return { servers: [], issues: Array.from(duplicates, (name) => ({ name, reason: "duplicateImportName" })) };
+  }
+  const entries = wrapped ? root.mcpServers : root;
   if (!isRecord(entries)) return { servers: [], issues: [{ reason: "invalidMap" }] };
 
   const servers: ServerEntry[] = [];
@@ -100,10 +141,7 @@ export function parseImport(text: string): ImportResult {
       issues.push({ name, reason: isReservedServerName(name) ? "reservedName" : "invalidName" });
       continue;
     }
-    const config = isRecord(raw) && raw.type === undefined
-      ? { ...raw, type: typeof raw.command === "string" ? "stdio" : typeof raw.url === "string" ? "http" : undefined }
-      : raw;
-    const parsed = McpServerConfig.safeParse(config);
+    const parsed = parseConfig(raw);
     if (parsed.success) servers.push({ name, enabled: true, config: parsed.data });
     else issues.push({ name, reason: "invalidConfig" });
   }

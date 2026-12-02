@@ -6,8 +6,9 @@ import { parseImport, type ImportResult, type ServerEntry } from "../shared/swit
 import { ActionButton, Field, type Theme } from "./controls";
 import { messages } from "./messages";
 
-export function ImportDialog({ theme, names, onClose, onApply }: {
+export function ImportDialog({ theme, open, names, onClose, onApply }: {
   theme: Theme;
+  open: boolean;
   names: ReadonlySet<ServerEntry["name"]>;
   onClose: () => void;
   onApply: (entries: ServerEntry[]) => void;
@@ -20,7 +21,7 @@ export function ImportDialog({ theme, names, onClose, onApply }: {
   const { colors } = theme;
 
   return (
-    <Modal title={t("importJson")} open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Modal title={t("importJson")} open={open} onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
         <Field
           theme={theme}

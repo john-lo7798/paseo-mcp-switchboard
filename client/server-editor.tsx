@@ -33,8 +33,9 @@ function readPairs(text: string, original: Record<string, string> | undefined, s
   return pairs.size ? Object.fromEntries(pairs) : undefined;
 }
 
-export function ServerEditor({ theme, entry, names, onClose, onApply }: {
+export function ServerEditor({ theme, open, entry, names, onClose, onApply }: {
   theme: Theme;
+  open: boolean;
   entry?: ServerEntry;
   names: ReadonlySet<ServerEntry["name"]>;
   onClose: () => void;
@@ -82,7 +83,7 @@ export function ServerEditor({ theme, entry, names, onClose, onApply }: {
   }
 
   return (
-    <Modal title={t(entry ? "editServer" : "addServer")} open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Modal title={t(entry ? "editServer" : "addServer")} open={open} onOpenChange={(open) => { if (!open) onClose(); }}>
       <Modal.Content>
         <Field theme={theme} label={t("name")} value={name} onChangeText={setName} />
         <SettingsCard>

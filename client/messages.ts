@@ -38,6 +38,7 @@ export const messages = defineTranslations({
       nothingToImport: "No new servers to import.",
       invalidJson: "This text is invalid JSON.",
       invalidMap: "Expected an object mapping server names to configurations.",
+      duplicateImportName: "This name appears more than once in the JSON. Use each name once before importing.",
       entryIssue: "{{name}} · {{reason}}",
       skippedExisting: "{{name}} already exists and will be skipped.",
       providers: "Providers",
@@ -59,6 +60,7 @@ export const messages = defineTranslations({
       cancel: "Cancel",
       nativeConflict: "{{name}} is also configured in {{sources}}. Keep it in one place to avoid confusion.",
       nativeCheckFailed: "Could not check native configuration for name conflicts.",
+      nativeSourcesUnreadable: "Could not check these configuration files: {{sources}}",
     },
     "zh-CN": {
       title: "MCP 总控台",
@@ -96,6 +98,7 @@ export const messages = defineTranslations({
       nothingToImport: "没有可导入的新服务器。",
       invalidJson: "这段文本不是有效的 JSON。",
       invalidMap: "请输入以服务器名称为键的配置对象。",
+      duplicateImportName: "该名称在 JSON 中出现多次。请让每个名称只出现一次，再导入。",
       entryIssue: "{{name}} · {{reason}}",
       skippedExisting: "{{name}} 已存在，将跳过。",
       providers: "Provider",
@@ -117,6 +120,7 @@ export const messages = defineTranslations({
       cancel: "取消",
       nativeConflict: "{{name}} 也在 {{sources}} 里配置了，建议只留一处。",
       nativeCheckFailed: "暂时无法检查原生配置中的重名。",
+      nativeSourcesUnreadable: "以下配置未能检查：{{sources}}",
     },
   },
 });

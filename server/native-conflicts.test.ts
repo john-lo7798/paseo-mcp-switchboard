@@ -51,29 +51,73 @@ token = "fixture"
 [mcp_servers."wide\U0000002dkey"]
 [mcp_servers."dotted.name".env]
 # [mcp_servers.commented]
-[mcp_servers.malformed
 `);
   await write(".gemini/config/mcp_config.json", "");
 
   assert.deepEqual(await findNativeConflicts([
-    "both", "project", "quoted-server", "literal", "escaped", "wide-key", "dotted", "env", "commented", "malformed", "missing",
-  ], home), [
-    { name: "both", sources: ["~/.claude.json", "~/.claude.json (project /work/repo)", "~/.codex/config.toml"] },
-    { name: "project", sources: ["~/.claude.json (project /work/repo)", "~/.claude.json (project /work/other)"] },
-    { name: "quoted-server", sources: ["~/.codex/config.toml"] },
-    { name: "literal", sources: ["~/.codex/config.toml"] },
-    { name: "escaped", sources: ["~/.codex/config.toml"] },
-    { name: "wide-key", sources: ["~/.codex/config.toml"] },
-  ]);
+    "both", "project", "quoted-server", "literal", "escaped", "wide-key", "dotted", "env", "commented", "missing",
+  ], home), {
+    conflicts: [
+      { name: "both", sources: ["~/.claude.json", "~/.claude.json (project /work/repo)", "~/.codex/config.toml"] },
+      { name: "project", sources: ["~/.claude.json (project /work/repo)", "~/.claude.json (project /work/other)"] },
+      { name: "quoted-server", sources: ["~/.codex/config.toml"] },
+      { name: "literal", sources: ["~/.codex/config.toml"] },
+      { name: "escaped", sources: ["~/.codex/config.toml"] },
+      { name: "wide-key", sources: ["~/.codex/config.toml"] },
+    ],
+    unreadable: [],
+  });
 });
 
-test("skips absent or malformed files and reads the Antigravity name map", async (t) => {
+test("skips absent files and still reads Antigravity when another source is malformed", async (t) => {
   const { home, write } = await fixtureHome(t);
-  assert.deepEqual(await findNativeConflicts(["remote"], home), []);
+  assert.deepEqual(await findNativeConflicts(["remote"], home), { conflicts: [], unreadable: [] });
   await write(".claude.json", '{"mcpServers":');
-  await write(".codex/config.toml", "not a TOML section");
   await write(".gemini/config/mcp_config.json", '{"mcpServers":{"remote":{"url":"https://example.test"}}}');
-  assert.deepEqual(await findNativeConflicts(["remote", "other", "remote"], home), [
-    { name: "remote", sources: ["~/.gemini/config/mcp_config.json"] },
-  ]);
+  assert.deepEqual(await findNativeConflicts(["remote", "other", "remote"], home), {
+    conflicts: [{ name: "remote", sources: ["~/.gemini/config/mcp_config.json"] }],
+    unreadable: ["~/.claude.json"],
+  });
+});
+
+test("finds inline Codex MCP tables while ignoring section lookalikes in multiline strings", async (t) => {
+  const { home, write } = await fixtureHome(t);
+  await write(".codex/config.toml", `
+instructions = """Example configuration:
+[mcp_servers.lookalike]
+"""
+example = '''Another example:
+[mcp_servers.literal-lookalike]
+'''
+
+[mcp_servers]
+inline = { command = "example", args = ["run"] }
+
+[mcp_servers.standard]
+url = "https://example.test/mcp"
+`);
+  const report = await findNativeConflicts(["inline", "standard", "lookalike", "literal-lookalike"], home);
+  assert.deepEqual(report, {
+    conflicts: [
+      { name: "inline", sources: ["~/.codex/config.toml"] },
+      { name: "standard", sources: ["~/.codex/config.toml"] },
+    ],
+    unreadable: [],
+  });
+});
+
+test("reports malformed or unreadable config sources without exposing errors or contents", async (t) => {
+  const { home, write } = await fixtureHome(t);
+  await write(".claude.json", '{"mcpServers": "private-fixture"');
+  await write(".codex/config.toml", '[mcp_servers.incomplete');
+  const blocked = join(home, ".gemini", "config", "mcp_config.json");
+  await mkdir(blocked);
+  try {
+    assert.deepEqual(await findNativeConflicts([], home), {
+      conflicts: [],
+      unreadable: ["~/.claude.json", "~/.codex/config.toml", "~/.gemini/config/mcp_config.json"],
+    });
+  } finally {
+    await rmdir(blocked);
+  }
 });
