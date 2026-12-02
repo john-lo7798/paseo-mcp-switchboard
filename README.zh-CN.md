@@ -53,6 +53,8 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 ```
 
 4. 在 **Provider** 区域勾选需要注入的 provider。默认勾选 `claude`、`codex`、`antigravity`、`better-paseo-antigravity`（这 4 种已实测能收到并调用注入的 MCP）。
+5. **连接测试：** 对已保存的 HTTP 或 stdio 服务器点 **测试**，可检查连通性并查看第一页工具数。测试 stdio 服务器前会先弹出确认窗（展示目标主机、命令、参数和环境变量键名），点“取消”不会下载或运行任何东西。暂不支持旧版 SSE 的连接测试。
+6. **导出配置：** 点 **导出配置**，可将已保存且已启用的条目生成 **Claude JSON**、**Codex TOML** 或 **Antigravity JSON** 文本供手动复制，不会向磁盘写任何文件。
 
 保存后的改动会对之后新启动或重开的 agent 生效。
 
@@ -66,7 +68,8 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
   - 保存时的同名提示就是为了避免这种情况，建议同名服务器只留一处。
 - **不支持 MCP 的 provider：** 请只勾选支持 MCP 的 provider，勾选不支持 MCP 的 provider 会导致对应的 agent 启动失败。
 - **数据存储：** 服务器清单以及请求头、环境变量里的 token 以明文保存在 daemon 机器的 `~/.paseo/plugin-settings/mcp-switchboard/`（权限 `600`），在 agent 启动时传给已勾选的 provider。
-- **暂不支持与后续计划：** 暂不支持 OAuth 浏览器登录、连接测试、写回各 CLI 的原生配置。OAuth、Composio 集成、连接测试和导出配置已在计划中。
+- **连接测试：** 仅测试已保存的配置（有草稿改动需先保存）。stdio 测试会在 daemon 主机上运行保存的命令（最长 60 秒），使用 `npx`、`uvx`、`docker` 等命令时可能下载软件包；执行前会弹窗确认，点“取消”不会下载或运行任何东西。
+- **暂不支持与后续计划：** 暂不支持 OAuth 浏览器登录、Composio 集成、旧版 SSE 连接测试、写回各 CLI 的原生配置。OAuth 登录（0.3.0）与 Composio 集成（0.4.0）已在计划中。
 
 ## 开发
 

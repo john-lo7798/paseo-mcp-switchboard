@@ -53,6 +53,8 @@ You can also install the plugin in the Paseo app under **Settings > Plugins**.
 ```
 
 4. Under **Providers**, select the providers that should receive injected servers. By default, `claude`, `codex`, `antigravity`, and `better-paseo-antigravity` are selected (all four have been verified to receive and call injected MCP tools).
+5. **Test connections:** Click **Test** on any saved HTTP or stdio server to verify connectivity and inspect the first page of tools. Testing a stdio server opens a confirmation dialog first (showing the host, command, arguments, and environment variable names); cancelling downloads and runs nothing. Legacy SSE tests are not supported.
+6. **Export configuration:** Click **Export configuration** to generate **Claude JSON**, **Codex TOML**, or **Antigravity JSON** from your saved, enabled servers for manual copying. Export never writes files to disk.
 
 Changes apply to agents started or restarted after saving.
 
@@ -66,7 +68,8 @@ Changes apply to agents started or restarted after saving.
   - The save-time warning is there to help you avoid this; keep each server in one place.
 - **Unsupported providers:** Select only providers that support MCP. Selecting an unsupported provider causes its agents to fail to start.
 - **Data storage:** The server list and any tokens in headers or environment variables are stored in plain text on the daemon machine under `~/.paseo/plugin-settings/mcp-switchboard/` (mode `600`) and passed to selected providers when an agent starts.
-- **Not supported yet:** OAuth browser sign-in, connection testing, and writing back to native CLI config files. OAuth, Composio integration, connection testing, and config export are planned.
+- **Connection testing:** Runs against saved settings only (save draft changes first). Stdio tests run the saved command on the daemon host (up to 60 seconds) and may download packages when using tools like `npx`, `uvx`, or `docker`; a confirmation dialog is always shown first, and cancelling downloads and runs nothing.
+- **Not supported yet:** OAuth browser sign-in, Composio integration, legacy SSE connection testing, and writing back to native CLI config files. OAuth (0.3.0) and Composio integration (0.4.0) are planned.
 
 ## Development
 

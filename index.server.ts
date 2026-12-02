@@ -1,12 +1,25 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { exportConfiguration } from "./server/export.ts";
 import { findNativeConflicts } from "./server/native-conflicts.ts";
+import { registerProbes } from "./server/probe-runs.ts";
+import { exportRpc } from "./shared/connection-contracts.ts";
 import { nativeConflictsRpc, selectInjection, shouldSkipInjection, switchboardSettings } from "./shared/switchboard.ts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(switchboardSettings);
   server.handle(nativeConflictsRpc, ({ names }) => findNativeConflicts(names));
+  const stopProbes = registerProbes(server, settings);
+  server.handle(exportRpc, async ({ format }) => {
+    try {
+      const saved = await settings.read();
+      if (saved.status === "ready") return exportConfiguration(saved.values, format);
+    } catch {
+      // Settings and serializer errors can contain configuration values.
+    }
+    throw new Error("exportUnavailable");
+  });
 
-  return server.addHook("agent.open.before", async ({ request }) => {
+  const removeOpenHook = server.addHook("agent.open.before", async ({ request }) => {
     if (shouldSkipInjection(request)) return;
 
     // Give the settings read a shorter deadline than Paseo's agent-open hook.
@@ -28,4 +41,8 @@ export default function contribute(server: PluginServerContext) {
       clearTimeout(timeout);
     }
   });
+  return async () => {
+    removeOpenHook();
+    await stopProbes();
+  };
 }

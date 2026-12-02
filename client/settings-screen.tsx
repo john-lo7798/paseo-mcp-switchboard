@@ -18,8 +18,10 @@ import {
   type SwitchboardValues,
 } from "../shared/switchboard.ts";
 import { ActionButton, Field } from "./controls";
+import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 import { messages } from "./messages";
+import { ProbeControl } from "./probe-control";
 import { ServerEditor } from "./server-editor";
 
 type SettingsSchema = typeof switchboardSettings.schema;
@@ -45,6 +47,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const checkNativeConflicts = useRpc(nativeConflictsRpc);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [providerId, setProviderId] = useState("");
   const ready = settings.status === "ready";
   const base = draft ?? (ready ? settings : dialog?.base);
@@ -86,6 +89,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
 
   const { values: baseValues, revision: baseRevision } = base;
   const { servers, providers } = baseValues;
+  const savedServers = new Map(ready ? settings.values.servers.map((entry) => [entry.name, entry]) : []);
   const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
   const providerOptions = new Set([...known, ...providers]);
   const nativeCheck = save.data?.nativeCheck;
@@ -133,23 +137,34 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
                     servers: servers.map((server) => server.name === entry.name ? { ...server, enabled } : server),
                   })}
                 />
-                <View style={{ ...rowActions, paddingHorizontal: 16, paddingBottom: 12 }}>
-                  <ActionButton
-                    theme={theme}
-                    label={t("edit")}
-                    accessibilityLabel={t("editNamed", { name: entry.name })}
-                    disabled={busy}
-                    onPress={() => setDialog({ kind: "edit", base, entry })}
-                  />
-                  <ActionButton
-                    theme={theme}
-                    label={t("remove")}
-                    accessibilityLabel={t("removeNamed", { name: entry.name })}
-                    disabled={busy}
-                    onPress={() => stage({ ...base.values, servers: servers.filter(({ name }) => name !== entry.name) })}
-                    tone="danger"
-                  />
-                </View>
+                <ProbeControl
+                  entry={entry}
+                  saved={savedServers.get(entry.name)}
+                  revision={ready ? settings.revision : undefined}
+                  busy={busy}
+                  hostLabel={host.label}
+                  compact={layout.compact}
+                  theme={theme}
+                  actions={(
+                    <>
+                      <ActionButton
+                        theme={theme}
+                        label={t("edit")}
+                        accessibilityLabel={t("editNamed", { name: entry.name })}
+                        disabled={busy}
+                        onPress={() => setDialog({ kind: "edit", base, entry })}
+                      />
+                      <ActionButton
+                        theme={theme}
+                        label={t("remove")}
+                        accessibilityLabel={t("removeNamed", { name: entry.name })}
+                        disabled={busy}
+                        onPress={() => stage({ ...base.values, servers: servers.filter(({ name }) => name !== entry.name) })}
+                        tone="danger"
+                      />
+                    </>
+                  )}
+                />
               </View>
             ))}
           </SettingsCard>
@@ -157,6 +172,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         <View style={rowActions}>
           <ActionButton theme={theme} label={t("addServer")} disabled={busy} onPress={() => setDialog({ kind: "edit", base })} />
           <ActionButton theme={theme} label={t("importJson")} disabled={busy} onPress={() => setDialog({ kind: "import", base })} />
+          <ActionButton theme={theme} label={t("exportTitle")} disabled={busy} onPress={() => setExportOpen(true)} />
         </View>
       </SettingsSection>
 
@@ -254,6 +270,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           }}
         />
       ) : null}
+      {exportOpen && ready ? <ExportDialog theme={theme} dirty={draft !== null} onClose={() => setExportOpen(false)} /> : null}
     </View>
   );
 }

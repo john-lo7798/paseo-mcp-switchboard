@@ -10,6 +10,8 @@ Switchboard only injects into providers selected in settings. Agents with the Bo
 
 Open **Settings → Plugins → MCP Switchboard** (or press Cmd+K, or Ctrl+K on Windows/Linux, and search for "MCP") to add, edit, enable, or disable stdio, HTTP, and SSE servers. You can also paste JSON (either an `mcpServers` object or a map of server names to configurations) to preview valid entries and automatically skip names already on your list.
 
+Use **Test** on any saved HTTP or stdio server to verify connectivity and inspect its first page of tools. Use **Export configuration** to generate Claude JSON, Codex TOML, or Antigravity JSON text from your saved, enabled servers for copying—export only produces text and never writes files.
+
 In the **Providers** section, select only providers that support MCP. Selecting an unsupported provider causes its agents to fail to start. Requires Paseo 0.18.2 or later.
 
 ## Data, conflicts, and limitations
@@ -17,4 +19,5 @@ In the **Providers** section, select only providers that support MCP. Selecting 
 - **Storage and data flow:** The server list and any tokens entered in headers or environment variables are stored in plain text on the daemon machine under `~/.paseo/plugin-settings/mcp-switchboard/` (mode `600`) and passed to the selected provider when an agent starts.
 - **Native config warnings:** Saving reads native configuration files for Claude Code, Codex, and Antigravity (read-only) and shows an advisory warning for matching names. When a name matches, all four verified providers load only one copy without error, but which copy wins differs: in `claude` (`~/.claude.json`, global and project-level) and `codex` (`~/.codex/config.toml`), the plugin-injected version takes effect; in `antigravity` and `better-paseo-antigravity` (`~/.gemini/config/mcp_config.json`), the native config version takes effect and the matching plugin entry is silently ignored (for example, updating a token in Switchboard will not take effect for those agents). The save-time warning helps you avoid this—keep each server in one place.
 - **Agent and plugin name collisions:** Switchboard cannot see MCP servers saved on an individual agent or injected by other plugins. If a name collides with either, Paseo stops that agent from starting and names both sources in the error.
-- **Not supported yet:** OAuth browser sign-in (planned for the next release), connection testing, and writing back to native CLI config files.
+- **Connection testing and software downloads:** Testing a saved stdio server runs that command on the daemon host (up to 60 seconds, after which Paseo stops the process and its children). Commands such as `npx`, `uvx`, `bunx`, `pnpm dlx`, or `docker` may download and execute packages from npm, PyPI, or a container registry. Switchboard always asks for explicit confirmation first; cancelling leaves everything undownloaded and unexecuted.
+- **Not supported yet:** OAuth browser sign-in (planned), Composio integration (planned), legacy SSE connection testing, and writing back to native CLI config files.
