@@ -4,6 +4,7 @@ export const messages = defineTranslations({
   resources: {
     en: {
       title: "MCP Switchboard",
+      openSettings: "Open MCP Switchboard settings",
       servers: "MCP servers",
       empty: "Add an MCP server or import a JSON configuration.",
       addServer: "Add server",
@@ -64,6 +65,7 @@ export const messages = defineTranslations({
     },
     "zh-CN": {
       title: "MCP 总控台",
+      openSettings: "打开 MCP 总控台设置",
       servers: "MCP 服务器",
       empty: "添加 MCP 服务器，或导入 JSON 配置。",
       addServer: "添加服务器",

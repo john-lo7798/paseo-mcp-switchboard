@@ -8,7 +8,7 @@ Switchboard only injects into providers selected in settings. Agents with the Bo
 
 ## Setup
 
-Open **Settings → Plugins → MCP Switchboard** to add, edit, enable, or disable stdio, HTTP, and SSE servers. You can also paste JSON (either an `mcpServers` object or a map of server names to configurations) to preview valid entries and automatically skip names already on your list.
+Open **Settings → Plugins → MCP Switchboard** (or press Cmd+K, or Ctrl+K on Windows/Linux, and search for "MCP") to add, edit, enable, or disable stdio, HTTP, and SSE servers. You can also paste JSON (either an `mcpServers` object or a map of server names to configurations) to preview valid entries and automatically skip names already on your list.
 
 In the **Providers** section, select only providers that support MCP. Selecting an unsupported provider causes its agents to fail to start. Requires Paseo 0.18.2 or later.
 

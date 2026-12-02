@@ -30,7 +30,7 @@ You can also install the plugin in the Paseo app under **Settings > Plugins**.
 
 ## Usage
 
-1. Open **Settings > Plugins > MCP Switchboard**.
+1. Open **Settings > Plugins > MCP Switchboard** (or press Cmd+K, or Ctrl+K on Windows/Linux, and search for "MCP").
 2. Add, edit, enable, or disable **stdio**, **HTTP**, or **SSE** servers.
 3. To bulk-import servers, paste JSON containing an `mcpServers` object (or a plain map of server names to configs). Valid entries are previewed and names already on your list are skipped automatically:
 

@@ -30,7 +30,7 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 
 ## 使用
 
-1. 打开 **设置 > 插件 > MCP Switchboard**（中文界面显示为 **MCP 总控台**）。
+1. 打开 **设置 > 插件 > MCP Switchboard**（中文界面显示为 **MCP 总控台**），也可以按 Cmd+K（Windows/Linux 为 Ctrl+K）搜索 “MCP” 直达。
 2. 新增、编辑、启用或停用 **stdio**、**HTTP**、**SSE** 类型的 MCP 服务器。
 3. 支持批量导入：粘贴包含 `mcpServers` 的 JSON（或直接粘贴以服务器名为键的对象），界面会预览有效条目，并自动跳过清单里已有的同名条目：
 

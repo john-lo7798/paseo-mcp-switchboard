@@ -8,7 +8,7 @@ MCP 总控台让你在每台 Paseo 主机上维护一份 MCP 服务器清单，�
 
 ## 设置
 
-打开 **设置 → 插件 → MCP Switchboard**，可以添加、编辑或开关 stdio、HTTP 和 SSE 服务器；也可以粘贴 JSON（含 `mcpServers` 或以服务器名为键的对象），预览有效条目并自动跳过清单中已有的同名条目。
+打开 **设置 → 插件 → MCP Switchboard**（也可以按 Cmd+K，Windows/Linux 为 Ctrl+K，搜索 “MCP” 直达），可以添加、编辑或开关 stdio、HTTP 和 SSE 服务器；也可以粘贴 JSON（含 `mcpServers` 或以服务器名为键的对象），预览有效条目并自动跳过清单中已有的同名条目。
 
 在 **Provider** 区域请只勾选支持 MCP 的 provider，勾选不支持 MCP 的 provider 会导致对应的 agent 启动失败。需要 Paseo 0.18.2 或更高版本。
 
