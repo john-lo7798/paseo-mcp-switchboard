@@ -11,7 +11,8 @@
   "icon": "assets/icon.png",
   "media": [
     "assets/settings-servers.png",
-    "assets/import-json.png"
+    "assets/composio-apps.png",
+    "assets/composio-app-details.png"
   ],
   "requirements": {
     "paseo": ">=0.18.2"
