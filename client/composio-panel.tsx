@@ -26,6 +26,7 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
   const [busy, setBusy] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [key, setKey] = useState("");
+  const [keyFormatError, setKeyFormatError] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [nameEdit, setNameEdit] = useState<{ previous: string; value: string }>();
   const [nameError, setNameError] = useState<"invalidName" | "reservedName" | "duplicateName" | "composioNameConflict">();
@@ -165,7 +166,7 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
                     theme={theme}
                     label={t(showKey ? "composioHideKey" : "composioShowKey")}
                     disabled={disabled}
-                    onPress={() => { setKey(""); setShowKey(!showKey); }}
+                    onPress={() => { setKey(""); setKeyFormatError(false); setShowKey(!showKey); }}
                   />
                 </View>
                 {showKey ? (
@@ -175,10 +176,12 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
                       label={t("composioKey")}
                       placeholder="ak_…"
                       value={key}
-                      onChangeText={setKey}
+                      onChangeText={(value) => { setKey(value); setKeyFormatError(false); }}
                       disabled={disabled}
                       secureTextEntry
                     />
+                    {keyFormatError ? <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>{t("composioKeyFormat")}</Text> : null}
+                    <Text style={{ color: colors.foregroundMuted }}>{t("composioKeyHint")}</Text>
                     <ActionButton
                       theme={theme}
                       label={t("composioSaveKey")}
@@ -187,6 +190,10 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
                       onPress={() => {
                         const apiKey = key.trim();
                         setKey("");
+                        if (!apiKey.startsWith("ak_")) {
+                          setKeyFormatError(true);
+                          return;
+                        }
                         run(async () => { await pasteKey({ apiKey }); setShowKey(false); });
                       }}
                     />

@@ -145,6 +145,30 @@ test("Composio opens the prepared browser sign-in only after the second click", 
   assert.deepEqual(openedAuthorizationUrls.slice(before), [url]);
 });
 
+test("Composio clears a rejected MCP client key and submits a trimmed project key", { timeout: 5000 }, async (t) => {
+  const screen = mountScreen(t);
+  const submitKey = t.mock.fn(async () => ({ ok: true }));
+  screen.mocks.composioHandlers.set("switchboard.composio.login.key", submitKey);
+  const input = () => screen.find("TextInput", { accessibilityLabel: "composioKey" });
+  await screen.render(screen.ready("one"));
+  await screen.waitForText("composioSignedOut");
+  await screen.press("composioShowKey");
+
+  await act(async () => input().props.onChangeText("  ck_fixture  "));
+  await screen.press("composioSaveKey");
+  assert.equal(submitKey.mock.callCount(), 0, "an MCP client key must not reach the key RPC");
+  assert.equal(input()?.props.value, "");
+  assert.equal(screen.text("composioKeyFormat")?.props.accessibilityRole, "alert");
+  assert.equal(Boolean(screen.text("composioKeyHint")), true);
+  assert.equal(screen.mocks.toasts.length, 0);
+
+  await act(async () => input().props.onChangeText("  ak_fixture  "));
+  assert.equal(Boolean(screen.text("composioKeyFormat")), false);
+  await screen.press("composioSaveKey");
+  assert.equal(submitKey.mock.callCount(), 1);
+  assert.equal(submitKey.mock.calls[0].arguments[0].apiKey, "ak_fixture");
+});
+
 test("Composio logout requires confirmation and app detail collapses tools by default", async (t) => {
   const screen = mountScreen(t);
   const { composioHandlers, toasts } = screen.mocks;

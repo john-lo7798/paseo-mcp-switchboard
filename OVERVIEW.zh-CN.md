@@ -18,7 +18,7 @@ MCP 总控台让你在每台 Paseo 主机上维护一份 MCP 服务器清单，�
 
 ## Composio
 
-在设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。应用列表可以用来查看工具和连接或断开账号。网页登录依赖 Composio 的内部 CLI 接口，项目密钥可作为备用方式。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出会跳过 Composio 托管条目。
+在设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。项目密钥来自 Composio 开发者项目，用它连接的账号和网页登录后连接的账号互不相通。应用列表可以用来查看工具和连接或断开账号。网页登录依赖 Composio 的内部 CLI 接口，项目密钥可作为备用方式。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出会跳过 Composio 托管条目。
 
 工具调用的参数和结果都会经过 Composio。Composio 保管关联应用的 OAuth token，默认的工具调用日志最长保留一年。付费方案提供零数据保留（ZDR），适用于该功能覆盖的调用内容。For You 免费个人方案标注每月 10,000 次工具调用，额度用完后会受限。网页登录与 Claude.ai、ChatGPT 里的 Composio For You 集成共享已连接账号。浏览 Composio 应用目录时，列表和图标分别加载。对每个尚未缓存的图标，Paseo 守护进程请求 `https://logos.composio.dev/api/<slug>`，只发送应用 slug，请求不带凭据。守护进程在本机把取到的 Logo 画成 PNG，缓存在内存里，再发给客户端显示。图标还在加载，或取不到、画不出来时，客户端显示首字母。[数据处理](https://docs.composio.dev/docs/security/token-custody) · [零数据保留](https://docs.composio.dev/docs/security/zero-data-retention) · [For You 价格](https://composio.dev/pricing/for-you)
 
