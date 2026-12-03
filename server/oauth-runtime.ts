@@ -3,6 +3,12 @@ import {
   credentialsClearRpc, oauthDisconnectRpc, oauthFinishRpc, oauthResourceKey, oauthStartRpc, oauthStatusRpc,
 } from "../shared/oauth-contracts.ts";
 import type { switchboardSettings } from "../shared/switchboard.ts";
+import {
+  composioAccountsRpc, composioConnectedAppsRpc, composioConnectRpc, composioIconRpc, composioKeyRpc, composioLogoutRpc,
+  composioRemoveRpc, composioRenameRpc, composioStartRpc, composioStatusRpc, composioToolkitsRpc, composioToolsRpc,
+} from "../shared/composio-contracts.ts";
+import { createComposioIcons } from "./composio-icons.ts";
+import { createComposio, logComposioFailure } from "./composio.ts";
 import { createGateway } from "./gateway.ts";
 import { createOAuth } from "./oauth.ts";
 import { createCredentialStore } from "./store.ts";
@@ -28,6 +34,15 @@ async function fixedErrors<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+async function composioRpc<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await within(work(), 27_000);
+  } catch (error) {
+    logComposioFailure(error);
+    throw new Error("composioUnavailable");
+  }
+}
+
 export function registerOAuth(server: PluginServerContext, settings: PluginSettings<typeof switchboardSettings.schema>) {
   const store = createCredentialStore();
   const readSettings = async () => {
@@ -36,7 +51,9 @@ export function registerOAuth(server: PluginServerContext, settings: PluginSetti
   };
   const auth = createOAuth(store, readSettings, (): Promise<string> => gateway.ensureListening(),
     (resource) => gateway.abortRequests(resource));
-  const gateway = createGateway(store, auth, readSettings);
+  const composio = createComposio(store, () => gateway.abortRequests("composio"));
+  const toolkitIcon = createComposioIcons();
+  const gateway = createGateway(store, auth, readSettings, composio);
 
   server.handle(oauthStartRpc, ({ name }) => fixedErrors(() => within(auth.start(name), 25_000)));
   server.handle(oauthFinishRpc, async ({ callbackUrl }) => {
@@ -52,20 +69,45 @@ export function registerOAuth(server: PluginServerContext, settings: PluginSetti
     return { ok: true as const };
   }));
   server.handle(credentialsClearRpc, () => fixedErrors(async () => {
-    await auth.clear(gateway.port);
+    await composio.logout((remote) => auth.clear(gateway.port, remote));
     return { cleared: true as const };
+  }));
+
+  server.handle(composioStatusRpc, () => composioRpc(composio.status));
+  server.handle(composioStartRpc, () => composioRpc(composio.start));
+  server.handle(composioKeyRpc, ({ apiKey }) => composioRpc(async () => {
+    await composio.pasteKey(apiKey);
+    return { ok: true as const };
+  }));
+  server.handle(composioLogoutRpc, () => composioRpc(() => composio.logout()));
+  server.handle(composioToolkitsRpc, ({ search, cursor }) => composioRpc(() => composio.toolkits(search, cursor)));
+  server.handle(composioIconRpc, async ({ slug }) => {
+    const png = await toolkitIcon(slug);
+    return png === undefined ? {} : { png };
+  });
+  server.handle(composioToolsRpc, ({ slug }) => composioRpc(() => composio.tools(slug)));
+  server.handle(composioAccountsRpc, ({ slug }) => composioRpc(() => composio.accounts(slug)));
+  server.handle(composioConnectedAppsRpc, () => composioRpc(composio.connectedApps));
+  server.handle(composioConnectRpc, ({ slug, alias }) => composioRpc(() => composio.connect(slug, alias)));
+  server.handle(composioRemoveRpc, ({ slug, accountId }) => composioRpc(async () => {
+    await composio.remove(slug, accountId);
+    return { ok: true as const };
+  }));
+  server.handle(composioRenameRpc, ({ slug, accountId, alias }) => composioRpc(async () => {
+    await composio.rename(slug, accountId, alias);
+    return { ok: true as const };
   }));
 
   // On plugin reload, restore existing launch URLs before the hook runs.
   void store.ready.then(() => {
-    if (Object.keys(store.data?.oauth ?? {}).length) return gateway.ensureListening();
+    if (store.data?.composio || Object.keys(store.data?.oauth ?? {}).length) return gateway.ensureListening();
   }).catch(() => {});
 
   return {
     gateway,
     async close() {
       try {
-        await auth.stop();
+        await Promise.all([auth.stop(), composio.stop()]);
       } finally {
         gateway.close();
       }

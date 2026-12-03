@@ -164,7 +164,7 @@ function Result({ result, theme }: { result: ProbeResult; theme: Theme }) {
 }
 
 export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme, actions }: {
-  entry: ServerEntry;
+  entry: Pick<ServerEntry, "name"> & { config?: ServerEntry["config"] };
   revision?: string;
   busy: boolean;
   hostLabel: string;
@@ -206,7 +206,7 @@ export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme,
           onPress={() => {
             if (!canStart) return;
             const input = { name: entry.name, revision };
-            if (entry.config.type === "stdio") setConsent({ ...input, config: entry.config });
+            if (entry.config?.type === "stdio") setConsent({ ...input, config: entry.config });
             else start(input);
           }}
         />

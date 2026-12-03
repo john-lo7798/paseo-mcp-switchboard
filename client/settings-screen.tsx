@@ -7,7 +7,7 @@ import {
   useTranslation,
 } from "@getpaseo/plugin/client";
 import { Modal, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { oauthResourceKey, oauthStatusRpc } from "../shared/oauth-contracts.ts";
@@ -21,6 +21,7 @@ import {
   type SwitchboardValues,
 } from "../shared/switchboard.ts";
 import { ActionButton, Callout, Field } from "./controls";
+import { ComposioPanel } from "./composio-panel";
 import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 import { messages } from "./messages";
@@ -65,6 +66,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const { t } = useTranslation(messages);
   const paseo = usePaseo();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const checkNativeConflicts = useRpc(nativeConflictsRpc);
   const readOAuth = useRpc(oauthStatusRpc);
   const savingRef = useRef(false);
@@ -116,6 +118,8 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const baseValues = base.values;
   const values = pendingValues ?? baseValues;
   const { servers, providers } = values;
+  const staticNames = new Set(baseValues.servers.map(({ name }) => name));
+  const serverNames = baseValues.composio ? new Set([...staticNames, baseValues.composio.name]) : staticNames;
   const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
   const providerOptions = new Set([...known, ...providers]);
   const nativeCheck = checkNative.data;
@@ -136,7 +140,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
       if (saved) {
         toast.show(t("saved"), { variant: "success" });
         void oauth.refetch();
-        checkNative.mutate(nextValues.servers.map(({ name }) => name));
+        checkNative.mutate([...nextValues.servers.map(({ name }) => name), ...(nextValues.composio ? [nextValues.composio.name] : [])]);
         return true;
       }
       setFailedRevision(settings.revision);
@@ -266,6 +270,13 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
             })}
           </View>
         ) : <Text style={{ color: colors.foregroundMuted }}>{t("empty")}</Text>}
+        {values.composio ? (
+          <Callout theme={theme} tone="neutral">
+            <Text style={{ color: colors.foregroundMuted }}>
+              {t(values.composio.enabled ? "composioManagedEnabled" : "composioManagedDisabled", { name: values.composio.name })}
+            </Text>
+          </Callout>
+        ) : null}
         <View style={rowActions}>
           <ActionButton theme={theme} label={t("addServer")} disabled={busy} onPress={() => setDialog({ kind: "edit", base })} />
           <ActionButton theme={theme} label={t("importJson")} disabled={busy} onPress={() => setDialog({ kind: "import", base })} />
@@ -290,9 +301,16 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         ) : null}
       </SettingsSection>
 
+      {ready ? <ComposioPanel theme={theme} hostId={host.id} hostLabel={host.label} compact={layout.compact}
+        config={values.composio} names={staticNames} revision={settings.revision} saving={busy}
+        onSave={async (composio) => await commit({ ...baseValues, composio }, { optimistic: true, toastOnError: true }) ? "saved" : undefined} /> : null}
+
       {oauthStatus ? (
         <SettingsSection title={t("oauthCredentials")}>
-          <CredentialActions theme={theme} status={oauthStatus} refresh={refreshOAuth} />
+          <CredentialActions theme={theme} status={oauthStatus} refresh={() => {
+            refreshOAuth();
+            void queryClient.invalidateQueries({ queryKey: ["switchboard", host.id, "composio-status"] });
+          }} />
         </SettingsSection>
       ) : null}
       {ready && oauthUnavailable ? <Text style={{ color: colors.statusWarning }}>{t("oauthStatusUnavailable")}</Text> : null}
@@ -342,7 +360,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           theme={theme}
           open={ready}
           entry={dialog.entry}
-          names={new Set(baseValues.servers.map(({ name }) => name))}
+          names={serverNames}
           saving={busy}
           onClose={() => setDialog(null)}
           onSave={async (entry) => {
@@ -359,7 +377,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         <ImportDialog
           theme={theme}
           open={ready}
-          names={new Set(baseValues.servers.map(({ name }) => name))}
+          names={serverNames}
           saving={busy}
           onClose={() => setDialog(null)}
           onSave={async (entries) => {

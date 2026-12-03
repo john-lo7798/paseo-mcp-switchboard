@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ProbeResult } from "../shared/connection-contracts.ts";
 import { redactValues } from "../shared/redact.ts";
 import { isRecord, type McpServerConfig } from "../shared/switchboard.ts";
+import { PLUGIN_VERSION } from "../shared/version.ts";
 import { nodeAbortSignal } from "./abort-signal.ts";
 import { createStderrTail } from "./stderr-tail.ts";
 
@@ -121,7 +122,7 @@ async function jsonResponse(response: Response): Promise<unknown> {
   return parseJson(Buffer.concat(chunks, size).toString("utf8"));
 }
 
-function httpTransport(config: HttpConfig, signal: AbortSignal, managed: boolean): Transport {
+function httpTransport(config: HttpConfig, signal: AbortSignal, managed: boolean | "composio"): Transport {
   let sessionId: string | null = null;
   function headers(version?: string) {
     const result = new Headers(config.headers);
@@ -149,7 +150,7 @@ function httpTransport(config: HttpConfig, signal: AbortSignal, managed: boolean
         void response.body?.cancel().catch(() => {});
         if (response.status >= 300 && response.status < 400) throw new ProbeFailure("connect", "probeRedirect");
         if (response.status === 403 && managed && response.headers.get("X-Switchboard-OAuth-Status") === "needs-login") {
-          throw new ProbeFailure("auth", "probeOAuthLogin", true);
+          throw new ProbeFailure("auth", managed === "composio" ? "probeComposioLogin" : "probeOAuthLogin", true);
         }
         if (response.status === 401) {
           const challenge = (response.headers.get("WWW-Authenticate") ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
@@ -251,7 +252,7 @@ function stdioTransport(config: StdioConfig, signal: AbortSignal, env: NodeJS.Pr
   };
 }
 
-export async function probeConnection(config: McpServerConfig, parent: AbortSignal, timeoutMs?: number, managed = false): Promise<ProbeResult> {
+export async function probeConnection(config: McpServerConfig, parent: AbortSignal, timeoutMs?: number, managed: boolean | "composio" = false): Promise<ProbeResult> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   if (config.type === "sse") return { ok: false, ms: elapsed(), stage: "unsupported", message: "probeSseUnsupported" };
@@ -277,7 +278,7 @@ export async function probeConnection(config: McpServerConfig, parent: AbortSign
     code = "probeInitializeFailed";
     const initialized = await transport.send({
       jsonrpc: "2.0", id: 1, method: "initialize",
-      params: { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: "mcp-switchboard", version: "0.2.0" } },
+      params: { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: "mcp-switchboard", version: PLUGIN_VERSION } },
     });
     if (!isRecord(initialized) || typeof initialized.protocolVersion !== "string") throw new Error("invalidInitialize");
     if (!SUPPORTED_VERSIONS.has(initialized.protocolVersion)) {

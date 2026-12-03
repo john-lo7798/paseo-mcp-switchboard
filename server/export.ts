@@ -7,6 +7,7 @@ export function exportConfiguration(values: SwitchboardValues, format: ExportFor
   const skipped: ExportResult["skipped"] = [];
   const notes: ExportResult["notes"] = [];
   let containsSecrets = false;
+  if (values.composio?.enabled) skipped.push({ name: values.composio.name, reason: "exportComposio" });
 
   for (const entry of values.servers) {
     const { name, enabled, config } = entry;

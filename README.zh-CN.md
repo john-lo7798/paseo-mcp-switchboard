@@ -1,6 +1,6 @@
 # MCP 总控台（MCP Switchboard）
 
-[English](README.md)
+[English](README.md) · [更新日志](CHANGELOG.zh-CN.md)
 
 在每台 Paseo 主机上维护一份 MCP 服务器清单，在 agent 启动时自动把已启用的服务器注入给它。
 
@@ -66,6 +66,12 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 - **凭据存在哪：** OAuth 凭据保存在 daemon 主机的 `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json`（`PASEO_HOME` 默认为 `~/.paseo`，目录权限 `700`，文件权限 `600`，不加密）。本插件按单用户主机设计，同一系统用户下的进程（包括 agent）都能读这个文件。
 - **吊销与卸载清理：** 只有你主动点 **断开** 或 **清除全部凭据** 时，插件才会通知服务方吊销授权。编辑、改名、停用或删除条目都不会自动吊销；不再使用的旧授权会列在 **OAuth 凭据** 区域，方便单独断开。卸载插件不会删掉 `credentials.json`，卸载前请先点 **清除全部凭据**，或卸载后手动删除该文件。
 
+## Composio
+
+在总控台设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。打开 **Composio 应用** 可以在顶部查看已连接的应用，也可以搜索应用、查看工具和管理账号。Paseo 守护进程从 `logos.composio.dev` 获取每个尚未缓存的 Logo，请求不带凭据。守护进程在本机把 Logo 画成 PNG，再发给客户端显示。列表独立加载，图标还在加载或取不到、画不出来时显示首字母。先点 **连接账号** 准备链接，再点 **打开授权页** 在浏览器里完成授权。账号改名通过 Composio API 完成，可用性可能随账号类型而异。
+
+有 Composio 凭据的主机会共用一个 Tool Router 会话，agent 拿到的是本机地址和本地口令。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出时会跳过 Composio 托管条目。关于工具数据和卸载前如何清理凭据，请参阅概览。
+
 ## 规则与限制
 
 - **不注入的场景：** 带 Bots 标签（`paseo-bots.bot`）的 agent、只读打开历史记录，以及未勾选的 provider 都会跳过注入。
@@ -77,7 +83,7 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 - **不支持 MCP 的 provider：** 请只勾选支持 MCP 的 provider，勾选不支持 MCP 的 provider 会导致对应的 agent 启动失败。
 - **数据存储：** 服务器清单以及请求头、环境变量里的 token 以明文保存在 daemon 机器的 `~/.paseo/plugin-settings/mcp-switchboard/`（权限 `600`），在 agent 启动时传给已勾选的 provider。
 - **连接测试：** 仅测试已保存的配置。stdio 测试会在 daemon 主机上运行保存的命令（最长 60 秒），使用 `npx`、`uvx`、`docker` 等命令时可能下载软件包；执行前会弹窗确认，点“取消”不会下载或运行任何东西。
-- **暂不支持与后续计划：** 暂不支持 Composio 集成（计划在 0.4.0）、旧版 SSE 的 OAuth 和连接测试、写回各 CLI 的原生配置。
+- **暂不支持与后续计划：** 暂不支持旧版 SSE 的 OAuth 和连接测试、写回各 CLI 的原生配置。
 
 ## 开发
 
@@ -86,6 +92,8 @@ npm install
 npm run typecheck
 npm test
 ```
+
+CI 在 Node 22 和 Node 26 上运行类型检查、测试和客户端审计。
 
 本地安装与调试：
 

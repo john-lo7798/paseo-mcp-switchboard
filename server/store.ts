@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { isOAuthEndpoint } from "../shared/oauth-contracts.ts";
+import { isComposioUrl } from "./composio-url.ts";
 
 const MAX_BYTES = 1024 * 1024;
 const endpoint = z.string().refine((value) => isOAuthEndpoint(value));
@@ -23,14 +24,28 @@ const record = z.object({
   lastRefreshAt: z.number().optional(),
   updatedAt: z.string(),
 });
+const composioFields = {
+  userId: oauthToken,
+  generation: z.uuid().optional(),
+  problem: z.literal("invalid").optional(),
+  session: z.object({ id: oauthToken, mcpUrl: z.string().refine(isComposioUrl) }).optional(),
+};
+const composioRecord = z.discriminatedUnion("mode", [
+  z.object({ ...composioFields, mode: z.literal("project"), apiKey: oauthToken.regex(/^ak_.+/).max(512) }),
+  z.object({ ...composioFields, mode: z.literal("user"), apiKey: oauthToken.regex(/^uak_.+/).max(512),
+    orgId: oauthToken, projectId: oauthToken, account: z.object({ email: z.string().optional(), org: z.string().optional() }) }),
+]);
 const schema = z.object({
   version: z.literal(1),
   secret: z.string().regex(/^[\da-f]{64}$/),
   gatewayPort: z.number().int().min(1).max(65535).optional(),
   oauth: z.record(endpoint, record),
+  composioUserId: oauthToken.optional(),
+  composio: composioRecord.optional(),
 });
 export type OAuthRecord = z.infer<typeof record>;
 export type CredentialData = z.infer<typeof schema>;
+export type ComposioRecord = z.infer<typeof composioRecord>;
 
 export class CredentialSchemaError extends Error {
   constructor() { super("credentialStoreInvalid"); }
@@ -100,7 +115,7 @@ export function createCredentialStore(home = process.env.PASEO_HOME ?? join(home
     ready,
     async idle() { await ready; await queue; },
     get data() { return data; },
-    update(change: (current: CredentialData) => CredentialData | undefined) {
+    update(change: (current: CredentialData) => CredentialData | undefined, beforeCommit?: () => void) {
       return serial(async () => {
         if (!data) throw new Error("credentialStoreCorrupt");
         const next = change(data);
@@ -121,6 +136,7 @@ export function createCredentialStore(home = process.env.PASEO_HOME ?? join(home
           } finally {
             await handle.close();
           }
+          beforeCommit?.();
           await rename(temp, file);
           // Keep record identity for compare-and-swap updates on other resources.
           data = next;

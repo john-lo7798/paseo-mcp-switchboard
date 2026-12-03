@@ -1,5 +1,6 @@
 import * as oauth from "oauth4webapi";
 import { isOAuthEndpoint } from "../shared/oauth-contracts.ts";
+import { PLUGIN_VERSION } from "../shared/version.ts";
 import { nodeAbortSignal } from "./abort-signal.ts";
 import type { OAuthRecord } from "./store.ts";
 
@@ -80,7 +81,7 @@ export async function discoverOAuth(resource: string, deadline: AbortSignal) {
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
     body: JSON.stringify({
       jsonrpc: "2.0", id: 1, method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "mcp-switchboard", version: "0.3.0" } },
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "mcp-switchboard", version: PLUGIN_VERSION } },
     }),
   }, true);
   const parameters = bearerParameters(challenge.headers.get("WWW-Authenticate") ?? "");

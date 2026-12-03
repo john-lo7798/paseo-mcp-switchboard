@@ -70,6 +70,7 @@ export function OAuthActions({ theme, status, disabled, refresh }: {
   const [paste, setPaste] = useState(false);
   const [callback, setCallback] = useState("");
   const [finishError, setFinishError] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const locked = disabled || busy;
   const { colors } = theme;
   const showDisconnect = Boolean(status.issuer && status.state !== "signedOut");
@@ -88,6 +89,39 @@ export function OAuthActions({ theme, status, disabled, refresh }: {
     setFinishError(false);
     run(() => disconnect({ url: status.url }));
   }
+
+  const disconnectModal = confirmDisconnect && showDisconnect ? (
+    <Modal title={t("oauthDisconnect")} open onOpenChange={(open) => { if (!open && !busy) setConfirmDisconnect(false); }}>
+      <Modal.Content>
+        <Callout theme={theme} tone="warning">
+          <Text style={{ color: colors.foreground }}>{t("oauthDisconnectWarning")}</Text>
+        </Callout>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 8,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+            paddingTop: 12,
+          }}
+        >
+          <ActionButton
+            theme={theme}
+            label={t("oauthDisconnect")}
+            accessibilityLabel={t("oauthDisconnectConfirm")}
+            tone="danger"
+            disabled={locked}
+            onPress={() => {
+              setConfirmDisconnect(false);
+              handleDisconnect();
+            }}
+          />
+          <ActionButton theme={theme} label={t("cancel")} disabled={busy} onPress={() => setConfirmDisconnect(false)} />
+        </View>
+      </Modal.Content>
+    </Modal>
+  ) : null;
 
   if (status.pending) {
     return (
@@ -133,7 +167,7 @@ export function OAuthActions({ theme, status, disabled, refresh }: {
             }}
           />
           {showDisconnect ? (
-            <ActionButton theme={theme} label={t("oauthDisconnect")} disabled={locked} onPress={handleDisconnect} />
+            <ActionButton theme={theme} label={t("oauthDisconnect")} disabled={locked} onPress={() => setConfirmDisconnect(true)} />
           ) : null}
         </View>
         {paste ? (
@@ -176,6 +210,7 @@ export function OAuthActions({ theme, status, disabled, refresh }: {
             />
           </View>
         ) : null}
+        {disconnectModal}
       </View>
     );
   }
@@ -192,8 +227,9 @@ export function OAuthActions({ theme, status, disabled, refresh }: {
         />
       ) : null}
       {showDisconnect ? (
-        <ActionButton theme={theme} label={t("oauthDisconnect")} disabled={locked} onPress={handleDisconnect} />
+        <ActionButton theme={theme} label={t("oauthDisconnect")} disabled={locked} onPress={() => setConfirmDisconnect(true)} />
       ) : null}
+      {disconnectModal}
     </View>
   );
 }
@@ -203,7 +239,7 @@ export function CredentialActions({ theme, status, refresh }: { theme: Theme; st
   const toast = useToast();
   const clear = useRpc(credentialsClearRpc);
   const disconnect = useRpc(oauthDisconnectRpc);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"clear" | { kind: "disconnect"; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const { colors } = theme;
 
@@ -243,17 +279,21 @@ export function CredentialActions({ theme, status, refresh }: { theme: Theme; st
                 <Text style={{ color: colors.foreground, fontWeight: "600" }}>{url}</Text>
                 <Text style={{ color: colors.foregroundMuted }}>{t("oauthOrphanIssuer", { issuer: hostOf(issuer) })}</Text>
               </View>
-              <ActionButton theme={theme} label={t("oauthDisconnect")} disabled={busy} onPress={() => run(() => disconnect({ url }))} />
+              <ActionButton theme={theme} label={t("oauthDisconnect")} disabled={busy} onPress={() => setConfirm({ kind: "disconnect", url })} />
             </View>
           ))}
         </View>
       ) : null}
-      <ActionButton theme={theme} label={t("oauthClear")} tone="danger" disabled={busy} onPress={() => setConfirm(true)} />
+      <ActionButton theme={theme} label={t("oauthClear")} tone="danger" disabled={busy} onPress={() => setConfirm("clear")} />
       {confirm ? (
-        <Modal title={t("oauthClear")} open onOpenChange={(open) => { if (!open) setConfirm(false); }}>
+        <Modal
+          title={t(confirm === "clear" ? "oauthClear" : "oauthDisconnect")}
+          open
+          onOpenChange={(open) => { if (!open && !busy) setConfirm(null); }}
+        >
           <Modal.Content>
             <Callout theme={theme} tone="warning">
-              <Text style={{ color: colors.foreground }}>{t("oauthClearWarning")}</Text>
+              <Text style={{ color: colors.foreground }}>{t(confirm === "clear" ? "oauthClearWarning" : "oauthDisconnectWarning")}</Text>
             </Callout>
             <View
               style={{
@@ -267,14 +307,18 @@ export function CredentialActions({ theme, status, refresh }: { theme: Theme; st
             >
               <ActionButton
                 theme={theme}
-                label={t("oauthClear")}
+                label={t(confirm === "clear" ? "oauthClear" : "oauthDisconnect")}
+                accessibilityLabel={confirm === "clear" ? undefined : t("oauthDisconnectConfirm")}
                 tone="danger"
+                disabled={busy}
                 onPress={() => {
-                  setConfirm(false);
-                  run(() => clear({}));
+                  const target = confirm;
+                  setConfirm(null);
+                  if (target === "clear") run(() => clear({}));
+                  else run(() => disconnect({ url: target.url }));
                 }}
               />
-              <ActionButton theme={theme} label={t("cancel")} onPress={() => setConfirm(false)} />
+              <ActionButton theme={theme} label={t("cancel")} disabled={busy} onPress={() => setConfirm(null)} />
             </View>
           </Modal.Content>
         </Modal>

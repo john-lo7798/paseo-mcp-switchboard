@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to **MCP Switchboard** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.4.0] - Unreleased
+
+### Added
+
+- Managed Composio MCP support in settings: enable **Composio MCP**, customize its server name, sign in through your browser (or paste an `ak_` project key as a fallback), and test the connection directly.
+- Composio app catalog with connected apps at the top, multi-column cards, and app search and tool browsing directly in settings.
+- Composio app icons load independently of the list. The daemon fetches logos from `logos.composio.dev` without credentials and renders them locally as PNGs. The app shows an initial until a PNG is available.
+- Composio account management for each app in an app details dialog, including connecting accounts in the browser (with an optional alias, and a way to cancel a prepared link), renaming, and removing connected accounts.
+- A plugin icon.
+- GitHub Actions CI workflow running type checks, tests, and client audits on Node 22 and Node 26.
+
+### Changed
+
+- Config export now skips the managed Composio entry, and **Clear all credentials** removes both OAuth and Composio credentials.
+- Disconnecting a single OAuth server now asks for confirmation first.
+
+## [0.3.0] - 2026-12-02
+
+### Added
+
+- OAuth browser sign-in for remote Streamable HTTP MCP servers, with automatic discovery fallback for servers using the legacy 2025-03-26 authorization layout (such as Atlassian).
+- Local gateway (`127.0.0.1`) that forwards MCP traffic and refreshes tokens automatically, so agents get a local gateway address and passcode instead of OAuth tokens, along with **Disconnect** and **Clear all credentials** controls to revoke access.
+- Cross-device OAuth sign-in by pasting the browser callback URL back into settings, automatically prepending `http://` when omitted (such as on iOS Safari).
+
+### Changed
+
+- Settings now save immediately on each action instead of using a draft step and bottom Save bar, and block overwriting entries modified elsewhere.
+- Wide screens now display the server list in a multi-column card layout.
+- Exported OAuth entries include only the upstream server URL without tokens, so you sign in again in the target CLI.
+
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- **Test** button for each saved HTTP (Streamable HTTP) and stdio server to verify connectivity, report tool count and server version, and inspect the first page of tools.
+- Safety confirmation dialog before running stdio connection tests, showing the host, command, arguments, and environment variable names, with a 60-second timeout and redacted error output.
+- **Export configuration** dialog to generate Claude JSON, Codex TOML, or Antigravity JSON from saved, enabled servers for manual copying without writing to any CLI config files.
+- Warning banner in the export dialog whenever the generated configuration text contains secrets.
+
+## [0.1.0] - 2026-12-02
+
+### Added
+
+- Settings screen (in English and Simplified Chinese) to add, edit, enable, disable, and delete stdio, HTTP, and SSE MCP servers in one place.
+- Automatic injection of enabled MCP servers when opening agents for selected providers (`claude`, `codex`, `antigravity`, and `better-paseo-antigravity`), skipping history-only opens and Bots agents without touching native CLI configs.
+- Paste JSON import (`mcpServers` object or server map) with a preview that automatically skips server names already in your list.
+- Advisory warnings on save when a server name collides with Claude Code, Codex, or Antigravity native configs, or when a native config file cannot be read.
+- Command Center shortcut (`Cmd+K` / `Ctrl+K`, search "MCP") to jump directly to MCP Switchboard settings.

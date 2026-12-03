@@ -10,7 +10,7 @@ const TICKET_TTL = 2 * 60_000;
 export function registerProbes(
   server: PluginServerContext,
   settings: PluginSettings<typeof switchboardSettings.schema>,
-  resolveManaged: (entry: OAuthEntry) => Promise<McpServerConfig | undefined>,
+  resolveManaged: (entry?: OAuthEntry) => Promise<McpServerConfig | undefined>,
 ) {
   const tickets = new Map<string, ProbeTarget & { expiresAt: number }>();
   const active = new Map<AbortController, Promise<ProbeResult>>();
@@ -45,21 +45,23 @@ export function registerProbes(
     if (saved?.status !== "ready") return fail("probeUnavailable");
     if (saved.revision !== revision) return fail("probeRevisionChanged");
     const entry = saved.values.servers.find((candidate) => candidate.name === name);
-    if (!entry) return fail("probeMissing");
-
-    const managed = isOAuthEntry(entry);
-    if (managed && !entry.enabled) return fail("probeOAuthDisabled");
+    const composio = saved.values.composio?.name === name ? saved.values.composio : undefined;
+    if (!entry && !composio) return fail("probeMissing");
+    const oauth = entry && isOAuthEntry(entry) ? entry : undefined;
+    if (oauth && !oauth.enabled) return fail("probeOAuthDisabled");
+    if (composio && !composio.enabled) return fail("probeComposioDisabled");
     let config: McpServerConfig | undefined;
     try {
-      config = managed ? await resolveManaged(entry) : entry.config;
+      config = oauth || composio ? await resolveManaged(oauth) : entry?.config;
     } catch {
       if (!stopping && !signal.aborted) await fail("probeUnavailable");
       return;
     }
     if (stopping || signal.aborted) return;
-    if (!config) return push({ ok: false, ms: 0, stage: "auth", message: "probeOAuthLogin", needsLogin: true });
+    if (!config) return push({ ok: false, ms: 0, stage: "auth",
+      message: composio ? "probeComposioLogin" : "probeOAuthLogin", needsLogin: true });
     const run = new AbortController();
-    const result = probeConnection(config, nodeAbortSignal.any([signal, run.signal]), undefined, managed);
+    const result = probeConnection(config, nodeAbortSignal.any([signal, run.signal]), undefined, composio ? "composio" : Boolean(oauth));
     active.set(run, result);
     try {
       const outcome = await result.catch((): ProbeResult => ({

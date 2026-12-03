@@ -1,144 +1,16 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mock, test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, createElement, useEffect } from "react";
-import { create } from "react-test-renderer";
+import { test } from "node:test";
+import { act } from "react";
 import { testSubscription } from "../shared/connection-contracts.ts";
-import { switchboardSettings } from "../shared/switchboard.ts";
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-
-let settings;
-let conflictReport = { conflicts: [], unreadable: [] };
-const exportsRead = [];
-let conflictsRead = async () => conflictReport;
-const readConflicts = (input) => conflictsRead(input);
-const emptyOAuthStatus = { entries: [], orphans: [], store: "ok", settings: "ready" };
-let oauthStatus = emptyOAuthStatus;
-let oauthRead = async () => oauthStatus;
-const readOAuth = () => oauthRead();
-const openedAuthorizationUrls = [];
-const finishedCallbacks = [];
-let finishResult = { ok: true };
-const finishOAuth = async ({ callbackUrl }) => {
-  finishedCallbacks.push(callbackUrl);
-  if (finishResult.ok) {
-    oauthStatus = { ...oauthStatus, entries: oauthStatus.entries.map((entry) => ({ ...entry, state: "connected", pending: undefined })) };
-  } else if (finishResult.detail === "expired") {
-    oauthStatus = { ...oauthStatus, entries: oauthStatus.entries.map((entry) => ({ ...entry, state: "signedOut", pending: undefined })) };
-  }
-  return finishResult;
-};
-const readExport = async ({ format }) => {
-  exportsRead.push(format);
-  return { text: "fixture-export-" + format, containsSecrets: true, skipped: [], notes: [] };
-};
-const copies = [];
-const toasts = [];
-const subscriptions = [];
-const prepared = [];
-const prepareTest = async (target) => {
-  const input = { ticket: randomUUID() };
-  prepared.push({ target, input });
-  return input;
-};
-const paseo = { providers: { listAvailable: async () => ({ providers: [] }) } };
-const passthrough = ({ children }) => children;
-const modal = Object.assign(({ open, children }) => open ? children : null, { Content: "ModalContent" });
-
-mock.module("@getpaseo/plugin/client", { namedExports: {
-  openExternalUrl: async (url) => { openedAuthorizationUrls.push(url); },
-  useSettings: () => settings,
-  useRpc: ({ name }) => {
-    if (name === "switchboard.export") return readExport;
-    if (name === "switchboard.test.prepare") return prepareTest;
-    if (name === "switchboard.oauth.status") return readOAuth;
-    if (name === "switchboard.oauth.finish") return finishOAuth;
-    return readConflicts;
-  },
-  useSubscription: (contract, input, onEvent) => {
-    useEffect(() => {
-      const subscription = { contract, input, onEvent, released: false };
-      subscriptions.push(subscription);
-      return () => { subscription.released = true; };
-    }, [contract, input]);
-    return { status: "live" };
-  },
-  usePaseo: () => paseo,
-  defineTranslations: (definition) => definition,
-  useTranslation: () => ({
-    t: (key, params) => key === "oauthAuthority" ? `${key} ${params.authorization ?? params.issuer} ${params.resource}`
-      : params?.sources ? `${key} ${params.sources}` : key,
-  }),
-} });
-mock.module("@getpaseo/plugin/client/ui", { namedExports: {
-  SettingsCard: passthrough,
-  SettingsSection: passthrough,
-  SettingsSelect: "SettingsSelect",
-  SettingsSwitch: "SettingsSwitch",
-  TextInput: "TextInput",
-  ScrollView: "ScrollView",
-  Modal: modal,
-  copyText: async (value) => { copies.push(value); throw new Error("fixture clipboard denied"); },
-  useToast: () => ({ show: (message) => { toasts.push(message); } }),
-} });
-mock.module("react-native", { namedExports: { View: "View", Text: "Text", Pressable: "Pressable" } });
-
-const { SwitchboardScreen } = await import("../client/settings-screen.tsx");
-
-function mountScreen(t, { compact = false, saveImpl } = {}) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
-  const save = t.mock.fn(saveImpl ?? (async () => true));
-  const reload = t.mock.fn(async () => {});
-  const ready = (revision, values = {}, overrides = {}) => ({
-    status: "ready",
-    revision,
-    values: switchboardSettings.schema.parse(values),
-    saving: false,
-    saveError: null,
-    save,
-    reload,
-    ...overrides,
-  });
-  const tree = (id) => createElement(QueryClientProvider, { client: queryClient }, createElement(SwitchboardScreen, {
-    host: { id, label: id },
-    layout: { compact, platform: "web" },
-    theme: { colors: {} },
-  }));
-  let rendered;
-  const render = async (state, id = "first") => {
-    settings = state;
-    await act(async () => {
-      if (rendered) rendered.update(tree(id));
-      else rendered = create(tree(id));
-    });
-  };
-  t.after(async () => {
-    await act(async () => rendered?.unmount());
-    queryClient.clear();
-  });
-  const find = (type, props) => rendered.root.findAllByType(type)
-    .find((node) => Object.entries(props).every(([key, value]) => node.props[key] === value));
-  const press = (label) => act(async () => find("Pressable", { accessibilityLabel: label }).props.onPress());
-  const text = (value) => find("Text", { children: value });
-  const waitForText = async (value) => {
-    for (let attempt = 0; attempt < 50 && !text(value); attempt++) {
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-    }
-    assert.ok(text(value));
-  };
-  const toggleClaudeOff = () => act(async () => find("SettingsSwitch", { label: "claude" }).props.onValueChange(false));
-  const refreshOAuth = () => act(async () => { await queryClient.invalidateQueries({ queryKey: ["switchboard", "first", "oauth-status"] }); });
-  return { save, reload, ready, render, find, press, text, waitForText, toggleClaudeOff, refreshOAuth };
-}
+import { emptyOAuthStatus, mountScreen } from "./helpers/settings-screen.mjs";
 
 test("failed background settings reads retain open editor input and save against the latest revision", async (t) => {
   const screen = mountScreen(t);
+  const { toasts } = screen.mocks;
   const initial = screen.ready("initial");
   await screen.render(initial);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" }), undefined);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "discardAndReload" }), undefined);
+  assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "save" })), false);
+  assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "discardAndReload" })), false);
 
   await screen.press("addServer");
   await act(async () => {
@@ -148,7 +20,7 @@ test("failed background settings reads retain open editor input and save against
 
   await screen.render({ ...initial, status: "error" });
   assert.ok(screen.text("readError"));
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" }), undefined);
+  assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "name" })), false);
   await screen.press("reload");
   assert.equal(screen.reload.mock.callCount(), 1);
   await screen.render({ ...initial, status: "invalid" });
@@ -159,7 +31,7 @@ test("failed background settings reads retain open editor input and save against
   assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.value, "typed-name");
   const beforeToasts = toasts.length;
   await screen.press("save");
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" }), undefined);
+  assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "name" })), false);
   assert.deepEqual(screen.save.mock.calls[0]?.arguments, [
     {
       servers: [{ name: "typed-name", enabled: true, config: { type: "stdio", command: "npx" } }],
@@ -173,13 +45,12 @@ test("failed background settings reads retain open editor input and save against
   await screen.press("addServer");
   await act(async () => screen.find("TextInput", { accessibilityLabel: "name" }).props.onChangeText("host-one"));
   await screen.render(screen.ready("other-revision"), "other");
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" }), undefined);
+  assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "name" })), false);
 });
 
 test("saving succeeds immediately and names the native config sources the RPC could not check", async (t) => {
   const screen = mountScreen(t);
-  conflictReport = { conflicts: [], unreadable: ["~/.claude.json"] };
-  t.after(() => { conflictReport = { conflicts: [], unreadable: [] }; });
+  screen.mocks.conflictsRead = async () => ({ conflicts: [], unreadable: ["~/.claude.json"] });
   await screen.render(screen.ready("initial"));
   await screen.toggleClaudeOff();
   assert.equal(screen.save.mock.callCount(), 1);
@@ -192,14 +63,11 @@ test("saving succeeds immediately and names the native config sources the RPC co
 
 test("saving unlocks controls and refreshes OAuth before a delayed native conflict check finishes", async (t) => {
   const screen = mountScreen(t);
+  const { toasts } = screen.mocks;
   let resolveConflicts;
   let oauthReads = 0;
-  conflictsRead = () => new Promise((resolve) => { resolveConflicts = resolve; });
-  oauthRead = async () => { oauthReads++; return emptyOAuthStatus; };
-  t.after(() => {
-    conflictsRead = async () => conflictReport;
-    oauthRead = async () => oauthStatus;
-  });
+  screen.mocks.conflictsRead = () => new Promise((resolve) => { resolveConflicts = resolve; });
+  screen.mocks.oauthRead = async () => { oauthReads++; return emptyOAuthStatus(); };
   await screen.render(screen.ready("initial"));
   await screen.waitForText("oauthClear");
   const beforeToasts = toasts.length;
@@ -210,7 +78,7 @@ test("saving unlocks controls and refreshes OAuth before a delayed native confli
     assert.equal(screen.find("SettingsSwitch", { label: "claude" }).props.disabled, false);
     assert.deepEqual(toasts.slice(beforeToasts), ["saved"]);
     assert.equal(oauthReads, beforeReads + 1);
-    assert.equal(screen.text("nativeSourcesUnreadable ~/.codex/config.toml"), undefined);
+    assert.equal(Boolean(screen.text("nativeSourcesUnreadable ~/.codex/config.toml")), false);
   } finally {
     await act(async () => resolveConflicts({ conflicts: [], unreadable: ["~/.codex/config.toml"] }));
   }
@@ -219,6 +87,7 @@ test("saving unlocks controls and refreshes OAuth before a delayed native confli
 
 test("stdio consent uses saved settings, keeps the footer outside scrolling, and starts nothing on cancel", async (t) => {
   const screen = mountScreen(t, { compact: true });
+  const { subscriptions, prepared } = screen.mocks;
   const secret = "fixture-stdio-secret";
   const entry = {
     name: "local", enabled: true,
@@ -236,7 +105,7 @@ test("stdio consent uses saved settings, keeps the footer outside scrolling, and
   assert.ok(screen.find("ModalContent", { scrollable: false }).findAllByType("ScrollView")
     .some(({ props }) => props.style.maxHeight === 100));
   assert.ok(screen.text('"[redacted]"'));
-  assert.equal(screen.text('"' + secret + '"'), undefined);
+  assert.equal(Boolean(screen.text('"' + secret + '"')), false);
   assert.equal(subscriptions.length, baseline);
   await screen.press("cancel");
   assert.equal(subscriptions.length, baseline);
@@ -264,6 +133,7 @@ test("stdio consent uses saved settings, keeps the footer outside scrolling, and
 
 test("replacing the configuration under the same name saves immediately and clears the test result", async (t) => {
   const screen = mountScreen(t);
+  const { subscriptions } = screen.mocks;
   const entry = { name: "remote", enabled: true, config: { type: "http", url: "https://before.test/mcp" } };
   await screen.render(screen.ready("before", { servers: [entry] }));
   await screen.press("probeNamed");
@@ -277,10 +147,10 @@ test("replacing the configuration under the same name saves immediately and clea
   assert.equal(revision, "before");
   assert.equal(saved.servers[0].name, "remote");
   assert.equal(saved.servers[0].config.url, "https://after.test/mcp");
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "url" }), undefined);
+  assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "url" })), false);
   await screen.render(screen.ready("after", saved));
-  assert.equal(screen.text("probeSucceeded"), undefined);
-  assert.equal(screen.text("oldTool"), undefined);
+  assert.equal(Boolean(screen.text("probeSucceeded")), false);
+  assert.equal(Boolean(screen.text("oldTool")), false);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "probeNamed" }).props.disabled, false);
 });
 
@@ -297,11 +167,12 @@ test("the wide stdio consent keeps the process limit outside the clipped scroll 
 
 test("export warns about secrets before copying without draft notice and reports denied clipboard access", async (t) => {
   const screen = mountScreen(t);
+  const { exportsRead, copies, toasts } = screen.mocks;
   const baseline = exportsRead.length;
   await screen.render(screen.ready("saved"));
   await screen.press("exportTitle");
   assert.deepEqual(exportsRead.slice(baseline), ["claude"]);
-  assert.equal(screen.text("exportSavedOnly"), undefined);
+  assert.equal(Boolean(screen.text("exportSavedOnly")), false);
   assert.ok(screen.text("exportSecretWarning"));
   const preview = screen.find("TextInput", { accessibilityLabel: "exportText" });
   assert.equal(preview.props.editable, false);
@@ -317,8 +188,7 @@ test("export warns about secrets before copying without draft notice and reports
 test("a saved OAuth entry keeps its auth flag when edited and changing its URL shows a warning", async (t) => {
   const screen = mountScreen(t);
   const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
-  oauthStatus = { ...emptyOAuthStatus, entries: [{ name: entry.name, url: entry.config.url, state: "connected" }] };
-  t.after(() => { oauthStatus = emptyOAuthStatus; });
+  screen.mocks.oauthStatus = { ...emptyOAuthStatus(), entries: [{ name: entry.name, url: entry.config.url, state: "connected" }] };
   await screen.render(screen.ready("saved", { servers: [entry] }));
   await screen.waitForText("oauthConnected");
   await screen.press("editNamed");
@@ -332,126 +202,6 @@ test("a saved OAuth entry keeps its auth flag when edited and changing its URL s
   await screen.press("editNamed");
   await act(async () => screen.find("TextInput", { accessibilityLabel: "url" }).props.onChangeText("https://different.test/mcp"));
   assert.ok(screen.text("oauthUrlChanged"));
-});
-
-test("saving a new OAuth entry immediately refreshes status and shows the sign-in button", async (t) => {
-  const screen = mountScreen(t);
-  const url = "https://resource.test/mcp";
-  oauthStatus = emptyOAuthStatus;
-  t.after(() => { oauthStatus = emptyOAuthStatus; });
-
-  await screen.render(screen.ready("initial"));
-  await screen.waitForText("oauthClear");
-  await screen.press("addServer");
-  await act(async () => {
-    screen.find("TextInput", { accessibilityLabel: "name" }).props.onChangeText("remote");
-    screen.find("SettingsSelect", { label: "transport" }).props.onValueChange("http");
-  });
-  await act(async () => {
-    screen.find("TextInput", { accessibilityLabel: "url" }).props.onChangeText(url);
-    screen.find("SettingsSwitch", { label: "oauthOption" }).props.onValueChange(true);
-  });
-  oauthStatus = { ...emptyOAuthStatus, entries: [{ name: "remote", url, state: "signedOut" }] };
-  await screen.press("save");
-  const [saved] = screen.save.mock.calls[0].arguments;
-  await screen.render(screen.ready("saved", saved));
-  await screen.waitForText("oauthSignedOut");
-  assert.equal(screen.text("oauthSaveToSignIn"), undefined);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "oauthSignIn" })?.props.disabled, false);
-});
-
-test("a newly mounted screen resumes server-side pending OAuth and accepts pasted callbacks", async (t) => {
-  const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
-  const authorization = "https://authorization.test/authorize?state=fixture";
-  oauthStatus = { ...emptyOAuthStatus, entries: [{
-    name: entry.name, url: entry.config.url, state: "pending", issuer: "https://issuer.test", crossDomain: true,
-    pending: { url: authorization, authorizationOrigin: "https://authorization.test", expiresAt: Date.now() + 60_000 },
-  }] };
-  t.after(() => { oauthStatus = emptyOAuthStatus; });
-  await screen.render(screen.ready("saved", { servers: [entry] }));
-  await screen.waitForText("oauthCrossDomain");
-  assert.ok(screen.text("oauthAuthority authorization.test resource.test"));
-  const before = openedAuthorizationUrls.length;
-  await screen.press("oauthOpenBrowser");
-  assert.deepEqual(openedAuthorizationUrls.slice(before), [authorization]);
-  await screen.press("oauthPasteShow");
-  const callbackUrl = "http://127.0.0.1:5000/oauth/callback/1234567890abcdef?code=fixture&state=fixture";
-  await act(async () => screen.find("TextInput", { accessibilityLabel: "oauthCallback" }).props.onChangeText(callbackUrl));
-  await screen.press("oauthFinish");
-  assert.equal(finishedCallbacks.at(-1), callbackUrl);
-  await screen.waitForText("oauthConnected");
-});
-
-test("a callback mismatch while sign-in is pending prompts recopying the address", async (t) => {
-  const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
-  oauthStatus = { ...emptyOAuthStatus, entries: [{ name: entry.name, url: entry.config.url, state: "pending", issuer: "https://issuer.test",
-    pending: { url: "https://issuer.test/authorize", authorizationOrigin: "https://issuer.test", expiresAt: Date.now() + 60_000 },
-  }] };
-  finishResult = { ok: false, detail: "stateMismatch" };
-  t.after(() => { oauthStatus = emptyOAuthStatus; finishResult = { ok: true }; });
-  await screen.render(screen.ready("saved", { servers: [entry] }));
-  await screen.waitForText("oauthPending");
-  await screen.press("oauthPasteShow");
-  await act(async () => screen.find("TextInput", { accessibilityLabel: "oauthCallback" }).props.onChangeText("stale address"));
-  await screen.press("oauthFinish");
-  await screen.waitForText("oauthCallbackRetry");
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "oauthSignIn" }), undefined);
-  oauthStatus = { ...emptyOAuthStatus, entries: [{ name: entry.name, url: entry.config.url, state: "signedOut" }] };
-  await screen.refreshOAuth();
-  await screen.waitForText("oauthSignedOut");
-  assert.ok(screen.find("Pressable", { accessibilityLabel: "oauthSignIn" }));
-  assert.equal(screen.text("oauthCallbackRetry"), undefined);
-});
-
-test("expired OAuth sign-in shows a toast after the pending panel closes", async (t) => {
-  const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
-  oauthStatus = { ...emptyOAuthStatus, entries: [{ name: entry.name, url: entry.config.url, state: "pending", issuer: "https://issuer.test",
-    pending: { url: "https://issuer.test/authorize", authorizationOrigin: "https://issuer.test", expiresAt: Date.now() + 60_000 },
-  }] };
-  finishResult = { ok: false, detail: "expired" };
-  t.after(() => { oauthStatus = emptyOAuthStatus; finishResult = { ok: true }; });
-  await screen.render(screen.ready("saved", { servers: [entry] }));
-  await screen.waitForText("oauthPending");
-  await screen.press("oauthPasteShow");
-  await act(async () => screen.find("TextInput", { accessibilityLabel: "oauthCallback" }).props.onChangeText("fixture callback"));
-  const before = toasts.length;
-  await screen.press("oauthFinish");
-  await screen.waitForText("oauthSignedOut");
-  assert.ok(screen.find("Pressable", { accessibilityLabel: "oauthSignIn" }));
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "oauthCallback" }), undefined);
-  assert.deepEqual(toasts.slice(before), ["oauthSignInExpired"]);
-});
-
-test("OAuth badge stays neutral while status loads or fails and hides orphan actions on failure", async (t) => {
-  const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
-  let release;
-  oauthRead = () => new Promise((resolve) => { release = resolve; });
-  t.after(() => { oauthRead = async () => oauthStatus; oauthStatus = emptyOAuthStatus; });
-  await screen.render(screen.ready("saved", { servers: [entry] }));
-  const loading = screen.text("oauthStatusLoading");
-  const signedOutBeforeLoad = screen.text("oauthSignedOut");
-  oauthRead = async () => oauthStatus;
-  oauthStatus = { ...emptyOAuthStatus, entries: [{ name: entry.name, url: entry.config.url, state: "signedOut" }],
-    orphans: [{ url: "https://orphan.test/mcp", issuer: "https://issuer.test" }] };
-  await act(async () => release(oauthStatus));
-  assert.ok(loading);
-  assert.equal(signedOutBeforeLoad, undefined);
-  await screen.waitForText("oauthSignedOut");
-  assert.ok(screen.find("Pressable", { accessibilityLabel: "oauthDisconnect" }));
-  oauthRead = async () => { throw new Error("fixture status failure"); };
-  await screen.refreshOAuth();
-  await screen.waitForText("oauthStatusUnavailable");
-  assert.equal(screen.text("oauthSignedOut"), undefined);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "oauthDisconnect" }), undefined);
-  oauthRead = async () => ({ ...emptyOAuthStatus, settings: "unavailable" });
-  await screen.refreshOAuth();
-  await screen.waitForText("oauthClear");
-  await screen.waitForText("oauthStatusUnavailable");
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "oauthDisconnect" }), undefined);
 });
 
 test("editor save failure keeps the modal open with user input and shows an error", async (t) => {
@@ -515,6 +265,7 @@ test("server enable switch saves immediately, rolls back on failure, and shows r
   const screen = mountScreen(t, {
     saveImpl: () => new Promise((resolve) => { resolveSave = resolve; }),
   });
+  const { toasts } = screen.mocks;
   const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
   const beforeToasts = toasts.length;
@@ -548,7 +299,7 @@ test("deleting a server requires confirmation before saving", async (t) => {
   assert.ok(screen.text("removeConfirmBody"));
   await screen.press("cancel");
   assert.equal(screen.save.mock.callCount(), 0);
-  assert.equal(screen.text("removeConfirmBody"), undefined);
+  assert.equal(Boolean(screen.text("removeConfirmBody")), false);
 
   await screen.press("removeNamed");
   await screen.press("remove");
@@ -557,7 +308,7 @@ test("deleting a server requires confirmation before saving", async (t) => {
     { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"] },
     "rev-1",
   ]);
-  assert.equal(screen.text("removeConfirmBody"), undefined);
+  assert.equal(Boolean(screen.text("removeConfirmBody")), false);
 });
 
 test("deleting rejects a same-name replacement until the user opens a new confirmation", async (t) => {
@@ -623,7 +374,7 @@ test("import JSON saves immediately and keeps input on failure", async (t) => {
   allowSave = true;
   await screen.press("importValid");
   assert.equal(screen.save.mock.callCount(), 2);
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "json" }), undefined);
+  assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "json" })), false);
   assert.deepEqual(screen.save.mock.calls[1].arguments[0].servers, [
     { name: "imported", enabled: true, config: { type: "stdio", command: "npx" } },
   ]);

@@ -46,6 +46,10 @@ export function isOAuthEntry(entry: ServerEntry): entry is OAuthEntry {
   return entry.auth === "oauth" && entry.config.type === "http";
 }
 
+export const DEFAULT_COMPOSIO_NAME = "composio";
+const composioSettings = z.object({ name: serverName, enabled: z.boolean() });
+export type ComposioSettings = z.infer<typeof composioSettings>;
+
 export const switchboardSettings = defineSettings({
   id: "switchboard",
   scope: "host",
@@ -59,7 +63,8 @@ export const switchboardSettings = defineSettings({
       ? { ...entry, config: { ...entry.config, url: oauthResourceKey(entry.config.url) } }
       : entry)).default([]),
     providers: z.array(z.string().trim().min(1)).default(DEFAULT_PROVIDERS),
-  }).superRefine(({ servers }, ctx) => {
+    composio: composioSettings.optional(),
+  }).superRefine(({ servers, composio }, ctx) => {
     const names = new Set<string>();
     servers.forEach(({ name }, index) => {
       if (names.has(name)) {
@@ -67,6 +72,9 @@ export const switchboardSettings = defineSettings({
       }
       names.add(name);
     });
+    if (composio && names.has(composio.name)) {
+      ctx.addIssue({ code: "custom", path: ["composio", "name"], message: "duplicateName" });
+    }
   }),
 });
 export type SwitchboardValues = z.infer<typeof switchboardSettings.schema>;

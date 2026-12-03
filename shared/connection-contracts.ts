@@ -26,7 +26,7 @@ export const testSubscription = defineSubscription({
       "probeUnavailable", "probeRevisionChanged", "probeMissing", "probeInterrupted", "probeSseUnsupported",
       "probeSpawnFailed", "probeConnectFailed", "probeRedirect", "probeAuthRequired", "probeUnauthorized",
       "probeInitializeFailed", "probeProtocolUnsupported", "probeListFailed", "probeTimedOut",
-      "probeOAuthLogin", "probeOAuthDisabled",
+      "probeOAuthLogin", "probeOAuthDisabled", "probeComposioLogin", "probeComposioDisabled",
     ]).optional(),
     needsLogin: z.boolean().optional(),
     stderrTail: z.string().optional(),
@@ -42,7 +42,7 @@ export const exportRpc = defineRpc({
   output: z.object({
     text: z.string(),
     containsSecrets: z.boolean(),
-    skipped: z.array(z.object({ name: z.string(), reason: z.enum(["exportCodexSse", "exportAntigravitySse"]) })),
+    skipped: z.array(z.object({ name: z.string(), reason: z.enum(["exportCodexSse", "exportAntigravitySse", "exportComposio"]) })),
     notes: z.array(z.object({ name: z.string(), note: z.enum(["exportOAuthClaude", "exportOAuthCodex", "exportOAuthAntigravity"]) })),
   }),
 });

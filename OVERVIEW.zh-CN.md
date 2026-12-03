@@ -16,6 +16,14 @@ MCP 总控台让你在每台 Paseo 主机上维护一份 MCP 服务器清单，�
 
 在 **Provider** 区域请只勾选支持 MCP 的 provider，勾选不支持 MCP 的 provider 会导致对应的 agent 启动失败。需要 Paseo 0.18.2 或更高版本。
 
+## Composio
+
+在设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。应用列表可以用来查看工具和连接或断开账号。网页登录依赖 Composio 的内部 CLI 接口，项目密钥可作为备用方式。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出会跳过 Composio 托管条目。
+
+工具调用的参数和结果都会经过 Composio。Composio 保管关联应用的 OAuth token，默认的工具调用日志最长保留一年。付费方案提供零数据保留（ZDR），适用于该功能覆盖的调用内容。For You 免费个人方案标注每月 10,000 次工具调用，额度用完后会受限。网页登录与 Claude.ai、ChatGPT 里的 Composio For You 集成共享已连接账号。浏览 Composio 应用目录时，列表和图标分别加载。对每个尚未缓存的图标，Paseo 守护进程请求 `https://logos.composio.dev/api/<slug>`，只发送应用 slug，请求不带凭据。守护进程在本机把取到的 Logo 画成 PNG，缓存在内存里，再发给客户端显示。图标还在加载，或取不到、画不出来时，客户端显示首字母。[数据处理](https://docs.composio.dev/docs/security/token-custody) · [零数据保留](https://docs.composio.dev/docs/security/zero-data-retention) · [For You 价格](https://composio.dev/pricing/for-you)
+
+网页登录链接在最长十分钟内相当于密码，其中的 `cliKey` 可能留在浏览器历史里，请勿分享。API key 和 Tool Router 会话网址保存在 daemon 主机的凭据文件中。退出 Composio 会删除本机的 Composio 凭据，并请求关闭 Tool Router 会话、请求吊销个人密钥。项目密钥仍然有效。卸载会留下本机凭据文件，卸载前可用 **清除全部凭据** 彻底移除 Composio 凭据和项目用户 ID。
+
 ## 数据、重名与限制
 
 - **存储与数据流向：** 服务器清单以及请求头、环境变量里的 token 会以明文存在 daemon 机器的插件设置文件里（`~/.paseo/plugin-settings/mcp-switchboard/`，权限 `600`），启动 agent 时交给对应的 provider，不会写入各 CLI 的原生配置。
@@ -23,4 +31,4 @@ MCP 总控台让你在每台 Paseo 主机上维护一份 MCP 服务器清单，�
 - **原生配置同名提示：** 保存时会只读检查 daemon 机器上 Claude Code、Codex 和 Antigravity 的原生配置，遇到同名条目会给出提示。同名时四种已实测的 provider 都只加载一份且不报错，但生效的版本不同：在 `claude`（`~/.claude.json`，含全局和项目级）和 `codex`（`~/.codex/config.toml`）中，插件注入的版本生效；在 `antigravity` 和 `better-paseo-antigravity`（`~/.gemini/config/mcp_config.json`）中，原生配置里的版本生效，插件清单中的同名条目会被悄悄忽略（例如在插件里换了 token，Antigravity 的 agent 仍会用旧值）。保存时的同名提示正是为了避免这种情况，建议同名服务器只留一处。
 - **与 agent 存档或其他插件重名：** 插件看不到 agent 存档里自带的 MCP，也看不到其他插件注入的 MCP；如果与它们重名，Paseo 会让该 agent 启动失败，并在报错中写明双方来源。
 - **连接测试与软件下载：** 测试已保存的 stdio 服务器会在 daemon 主机上运行该命令（最长 60 秒，超时后自动终止该进程及其子进程）。当命令为 `npx`、`uvx`、`bunx`、`pnpm dlx` 或 `docker` 等时，可能从 npm、PyPI 或镜像仓库下载并运行软件包。执行前始终会弹出确认窗，点“取消”不会下载或运行任何东西。
-- **暂不支持：** Composio 集成（尚未实现，计划在 0.4.0）、旧版 SSE 的 OAuth 和连接测试、写回各 CLI 的原生配置。
+- **暂不支持：** 旧版 SSE 的 OAuth 和连接测试、写回各 CLI 的原生配置。

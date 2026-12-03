@@ -4,6 +4,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isOAuthEndpoint, oauthResourceKey } from "../shared/oauth-contracts.ts";
 import { isOAuthEntry, type McpServerConfig, type OAuthEntry } from "../shared/switchboard.ts";
+import { logComposioFailure, type ComposioManager } from "./composio.ts";
+import { isComposioUrl } from "./composio-url.ts";
 import type { OAuthManager, ReadSettings } from "./oauth.ts";
 import { newSecret, type CredentialStore } from "./store.ts";
 
@@ -66,12 +68,67 @@ async function* responseBody(body: NonNullable<Response["body"]>) {
   }
 }
 
-export function createGateway(store: CredentialStore, oauth: OAuthManager, readSettings: ReadSettings) {
+function isInitialize(body: Buffer) {
+  try {
+    const message = JSON.parse(body.toString("utf8"));
+    return message?.jsonrpc === "2.0" && message.method === "initialize"
+      && (typeof message.id === "string" || typeof message.id === "number");
+  } catch {
+    return false;
+  }
+}
+
+async function forwardComposio(composio: ComposioManager, generation: string, method: string, headers: Headers, body: Buffer, signal: AbortSignal) {
+  const isCurrent = () => !signal.aborted && generation === composio.generation();
+  const send = (record: NonNullable<Awaited<ReturnType<ComposioManager["session"]>>>) => {
+    if (!isCurrent()) return;
+    if (!isComposioUrl(record.session.mcpUrl) || !composio.canRoute()) throw new Error("gatewayUnavailable");
+    const outgoing = new Headers(headers);
+    for (const [key, value] of Object.entries(composio.headers(record))) outgoing.set(key, value);
+    return fetch(record.session.mcpUrl, {
+      method, headers: outgoing, redirect: "error", signal, body: method === "POST" ? body : undefined,
+    });
+  };
+  if (!isCurrent()) return;
+  let record = await composio.session(generation);
+  if (!record) return;
+  let upstream = await send(record);
+  if (upstream?.status === 404 && method === "POST" && !headers.has("mcp-session-id") && isInitialize(body)) {
+    void upstream.body?.cancel().catch(() => {});
+    if (!isCurrent()) return;
+    record = await composio.session(generation, record.session.id);
+    if (!record) return;
+    upstream = await send(record);
+  }
+  if (!upstream) return;
+  if (!isCurrent()) {
+    void upstream.body?.cancel().catch(() => {});
+    return;
+  }
+  if (upstream.status === 401) {
+    void upstream.body?.cancel().catch(() => {});
+    await composio.markInvalid(generation);
+    return;
+  }
+  return upstream;
+}
+
+export function createGateway(store: CredentialStore, oauth: OAuthManager, readSettings: ReadSettings, composio?: ComposioManager) {
   let origin: string | undefined;
   let listener: ReturnType<typeof createServer> | undefined;
   let opening: Promise<string> | undefined;
   let closed = false;
   const active = new Map<string, Set<AbortController>>();
+
+  function track(resource: string, abort: AbortController) {
+    const requests = active.get(resource) ?? new Set<AbortController>();
+    active.set(resource, requests);
+    requests.add(abort);
+    return () => {
+      requests.delete(abort);
+      if (requests.size === 0) active.delete(resource);
+    };
+  }
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const activeOrigin = origin;
@@ -104,12 +161,13 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
       return;
     }
     const route = /^\/mcp\/([A-Za-z0-9_-]+)\/([^/]+)$/.exec(url.pathname);
-    if (!route) {
+    const router = composio && /^\/composio\/([^/]+)$/.exec(url.pathname);
+    if (!route && !router) {
       response.writeHead(404).end();
       return;
     }
-    const name = route[1];
-    const agentId = decodeURIComponent(route[2]);
+    const name = route?.[1];
+    const agentId = decodeURIComponent(route ? route[2] : router![1]);
     const bearer = /^Bearer ([\da-f]{64})$/i.exec(request.headers.authorization ?? "")?.[1];
     const secret = store.data?.secret;
     if (!secret || !bearer || !timingSafeEqual(Buffer.from(bearer, "hex"), Buffer.from(mac(secret, agentId), "hex"))) {
@@ -122,16 +180,18 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
     }
 
     const abort = new AbortController();
+    const generation = router && composio?.canRoute() ? composio.generation() : undefined;
     const onClose = () => abort.abort();
     response.once("close", onClose);
     abort.signal.addEventListener("abort", () => response.destroy(), { once: true });
-    let untrack: (() => void) | undefined;
+    let untrack = router ? track("composio", abort) : undefined;
     try {
       const values = await readSettings();
+      if (abort.signal.aborted) return;
       const entry = values?.servers.find((candidate) => candidate.name === name);
-      if (!entry || !entry.enabled || !isOAuthEntry(entry)) return loginRequired(response, Buffer.alloc(0));
-      const resource = oauthResourceKey(entry.config.url);
-      if (!isOAuthEndpoint(resource)) return loginRequired(response, Buffer.alloc(0));
+      const resource = router && values?.composio?.enabled ? "composio"
+        : entry?.enabled && isOAuthEntry(entry) ? oauthResourceKey(entry.config.url) : undefined;
+      if (!resource || (!router && !isOAuthEndpoint(resource))) return loginRequired(response, Buffer.alloc(0));
       const body = await bodyWithinLimit(request);
       if (!body) return rejectLarge(request, response);
       // A credential clear can rotate the secret while settings or the body are being read.
@@ -140,19 +200,13 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
         return;
       }
 
-      const requests = active.get(resource) ?? new Set<AbortController>();
-      active.set(resource, requests);
-      requests.add(abort);
-      untrack = () => {
-        requests.delete(abort);
-        if (requests.size === 0) active.delete(resource);
-      };
+      untrack ??= track(resource, abort);
 
       const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && (forwarded.has(key) || key.startsWith("mcp-"))) headers.set(key, value);
       }
-      for (const [key, value] of Object.entries(entry.config.headers ?? {})) {
+      for (const [key, value] of Object.entries(entry && isOAuthEntry(entry) ? entry.config.headers ?? {} : {})) {
         if (!hopHeaders.has(key.toLowerCase())) headers.set(key, value);
       }
       const send = (token: string) => {
@@ -162,22 +216,30 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
           body: method === "POST" ? body : undefined,
         });
       };
-      let token = await oauth.getFreshToken(resource);
-      if (abort.signal.aborted) return;
-      if (!token || !oauth.canRoute(resource) || secret !== store.data?.secret) return loginRequired(response, body);
-      let upstream = await send(token);
-      if (upstream.status === 401) {
-        void upstream.body?.cancel().catch(() => {});
+      let upstream: Response | undefined;
+      if (router && composio) {
+        if (generation === undefined) return loginRequired(response, body);
+        upstream = await forwardComposio(composio, generation, method, headers, body, abort.signal);
         if (abort.signal.aborted) return;
-        token = await oauth.getFreshToken(resource, token);
+        if (!upstream) return loginRequired(response, body);
+      } else {
+        let token = await oauth.getFreshToken(resource);
         if (abort.signal.aborted) return;
         if (!token || !oauth.canRoute(resource) || secret !== store.data?.secret) return loginRequired(response, body);
         upstream = await send(token);
-        if (abort.signal.aborted) return;
-        if (upstream.status === 401 || upstream.status === 403) {
+        if (upstream.status === 401) {
           void upstream.body?.cancel().catch(() => {});
-          await oauth.markRejected(resource, token);
-          return loginRequired(response, body);
+          if (abort.signal.aborted) return;
+          token = await oauth.getFreshToken(resource, token);
+          if (abort.signal.aborted) return;
+          if (!token || !oauth.canRoute(resource) || secret !== store.data?.secret) return loginRequired(response, body);
+          upstream = await send(token);
+          if (abort.signal.aborted) return;
+          if (upstream.status === 401 || upstream.status === 403) {
+            void upstream.body?.cancel().catch(() => {});
+            await oauth.markRejected(resource, token);
+            return loginRequired(response, body);
+          }
         }
       }
       if (abort.signal.aborted) return;
@@ -188,6 +250,9 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
       response.writeHead(upstream.status);
       if (upstream.body) await pipeline(Readable.from(responseBody(upstream.body)), response, { signal: abort.signal });
       else response.end();
+    } catch (error) {
+      if (router && !abort.signal.aborted) logComposioFailure(error);
+      throw error;
     } finally {
       untrack?.();
       response.removeListener("close", onClose);
@@ -266,6 +331,14 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
         type: "http", url: origin + "/mcp/" + entry.name + "/" + encodeURIComponent(agentId),
         headers: { Authorization: "Bearer " + mac(secret, agentId) },
         ...(entry.config.alwaysLoad !== undefined && { alwaysLoad: entry.config.alwaysLoad }),
+      };
+    },
+    resolveComposio(agentId: string): McpServerConfig | undefined {
+      const secret = store.data?.secret;
+      if (!origin || !secret || !composio?.canRoute()) return;
+      return {
+        type: "http", url: origin + "/composio/" + encodeURIComponent(agentId),
+        headers: { Authorization: "Bearer " + mac(secret, agentId) },
       };
     },
     close() {

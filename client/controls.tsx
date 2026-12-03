@@ -5,6 +5,38 @@ import { Pressable, Text, View } from "react-native";
 
 export type Theme = PluginSurfaceProps["theme"];
 
+export function StatusBadge({ theme, label, tone = "neutral", dot = true }: {
+  theme: Theme;
+  label: string;
+  tone?: "neutral" | "success" | "accent" | "warning" | "danger";
+  dot?: boolean;
+}) {
+  const { colors } = theme;
+  const color = tone === "success" ? colors.statusSuccess
+    : tone === "accent" ? colors.accent
+    : tone === "warning" ? colors.statusWarning
+    : tone === "danger" ? colors.statusDanger : colors.foregroundMuted;
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        alignSelf: "flex-start",
+        gap: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+        backgroundColor: dot ? colors.surface1 : colors.surface2,
+        borderWidth: 1,
+        borderColor: colors.border,
+      }}
+    >
+      {dot ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} /> : null}
+      <Text style={{ color, fontSize: 12, fontWeight: "600" }}>{label}</Text>
+    </View>
+  );
+}
+
 export function Callout({ theme, tone = "neutral", surface = "surface1", alert = false, children }: {
   theme: Theme;
   tone?: "neutral" | "warning" | "danger";
@@ -67,7 +99,7 @@ export function ActionButton({ theme, label, accessibilityLabel, onPress, disabl
   );
 }
 
-export function Field({ theme, label, hint, placeholder, value, onChangeText, multiline = false, disabled }: {
+export function Field({ theme, label, hint, placeholder, value, onChangeText, multiline = false, disabled, secureTextEntry }: {
   theme: Theme;
   label: string;
   hint?: string;
@@ -76,6 +108,7 @@ export function Field({ theme, label, hint, placeholder, value, onChangeText, mu
   onChangeText: (value: string) => void;
   multiline?: boolean;
   disabled?: boolean;
+  secureTextEntry?: boolean;
 }) {
   const { colors } = theme;
   return (
@@ -91,6 +124,7 @@ export function Field({ theme, label, hint, placeholder, value, onChangeText, mu
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={colors.foregroundMuted}
+        secureTextEntry={secureTextEntry}
         spellCheck={false}
         style={{
           color: colors.foreground,

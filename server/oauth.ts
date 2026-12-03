@@ -349,7 +349,7 @@ export function createOAuth(store: CredentialStore, readSettings: ReadSettings, 
     }
   }
 
-  async function clear(port?: number) {
+  async function clear(port?: number, alongside?: Promise<unknown>) {
     if (stopping || clearing) throw new Error("oauthUnavailable");
     pending.clear();
     preparations.clear();
@@ -357,7 +357,7 @@ export function createOAuth(store: CredentialStore, readSettings: ReadSettings, 
       const deadline = nodeAbortSignal.timeout(24_000);
       await store.ready;
       await Promise.allSettled([...disconnecting.values(), ...refreshes.values(), ...exchanges.values()]);
-      await Promise.all(Object.entries(store.data?.oauth ?? {}).map(([resource, saved]) => revoke(resource, saved, deadline)));
+      await Promise.all([alongside, ...Object.entries(store.data?.oauth ?? {}).map(([resource, saved]) => revoke(resource, saved, deadline))]);
       await store.clear(port);
     })();
     clearing = operation;

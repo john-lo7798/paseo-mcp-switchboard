@@ -8,6 +8,7 @@
       "description": "在每台 Paseo 主机上为 agent 集中管理一份 MCP 服务器清单。"
     }
   },
+  "icon": "assets/icon.png",
   "media": [
     "assets/settings-servers.png",
     "assets/import-json.png"

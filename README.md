@@ -1,6 +1,6 @@
 # MCP Switchboard
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
 Maintain one MCP server list per Paseo host and inject enabled servers into your agents when they start.
 
@@ -66,6 +66,12 @@ Changes apply to agents started or restarted after saving.
 - **Credential storage:** OAuth credentials are stored on the daemon host at `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json` (`PASEO_HOME` defaults to `~/.paseo`; directory mode `700`, file mode `600`, unencrypted JSON). Switchboard assumes a single-user host: any process running as the same OS user (including agents) can read this file.
 - **Revocation and uninstall cleanup:** Switchboard only asks the authorization server to revoke tokens when you explicitly click **Disconnect** or **Clear all credentials**. Editing, renaming, disabling, or deleting an entry does not revoke remote access; unused authorizations appear under **OAuth credentials** so you can disconnect them manually. Uninstalling the plugin leaves `credentials.json` on disk—click **Clear all credentials** before uninstalling, or delete the file manually afterward.
 
+## Composio
+
+In Switchboard settings, enable **Composio MCP**, choose its server name, and sign in in your browser or paste an `ak_` project key. Use **Composio apps** to see connected apps at the top, search for a toolkit, browse tools, and manage accounts. The Paseo daemon fetches each uncached logo from `logos.composio.dev` without credentials, renders it locally as a PNG, and sends the PNG to the app. The list loads independently of its icons. An initial appears while an icon loads or if the daemon cannot fetch or render it. **Connect account** prepares a link. Select **Open authorization page** to finish in your browser. Account renaming uses the Composio API and may depend on your account type.
+
+The gateway uses one Tool Router session per host with Composio credentials. Agents receive a loopback address and a local bearer token. You can also add `https://connect.composio.dev/mcp` as a separate OAuth server. Managed Composio entries are skipped on export. See the overview for how Composio handles tool data and how to clear credentials before uninstalling.
+
 ## Rules and limitations
 
 - **Skipped agents:** Agents with the Bots label (`paseo-bots.bot`), history-only opens, and unselected providers are skipped.
@@ -77,7 +83,7 @@ Changes apply to agents started or restarted after saving.
 - **Unsupported providers:** Select only providers that support MCP. Selecting an unsupported provider causes its agents to fail to start.
 - **Data storage:** The server list and any tokens in headers or environment variables are stored in plain text on the daemon machine under `~/.paseo/plugin-settings/mcp-switchboard/` (mode `600`) and passed to selected providers when an agent starts.
 - **Connection testing:** Runs against saved settings only. Stdio tests run the saved command on the daemon host (up to 60 seconds) and may download packages when using tools like `npx`, `uvx`, or `docker`; a confirmation dialog is always shown first, and cancelling downloads and runs nothing.
-- **Not supported yet:** Composio integration (planned for 0.4.0), OAuth and connection testing for legacy SSE, and writing back to native CLI config files.
+- **Not supported yet:** OAuth and connection testing for legacy SSE, and writing back to native CLI config files.
 
 ## Development
 
@@ -86,6 +92,8 @@ npm install
 npm run typecheck
 npm test
 ```
+
+CI runs the type check, tests, and client audit on Node 22 and Node 26.
 
 Install and test your local checkout with Paseo:
 

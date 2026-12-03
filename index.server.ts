@@ -12,7 +12,7 @@ export default function contribute(server: PluginServerContext) {
   const managed = registerOAuth(server, settings);
   const stopProbes = registerProbes(server, settings, async (entry) => {
     await within(managed.gateway.ensureListening(), 2_000);
-    return managed.gateway.resolve(entry, "probe");
+    return entry ? managed.gateway.resolve(entry, "probe") : managed.gateway.resolveComposio("probe");
   });
   server.handle(exportRpc, async ({ format }) => {
     try {
@@ -38,7 +38,7 @@ export default function contribute(server: PluginServerContext) {
         clearTimeout(timeout);
         if (!current.values.providers.includes(request.provider)) return;
         let managedReady = false;
-        if (current.values.servers.some((entry) => entry.enabled && isOAuthEntry(entry))) {
+        if (current.values.composio?.enabled || current.values.servers.some((entry) => entry.enabled && isOAuthEntry(entry))) {
           managedReady = await within(managed.gateway.ensureListening(), 2_000).then(() => true, () => false);
         }
         const mcpServers = selectInjection(request, current.values, (entry) => {
@@ -52,6 +52,15 @@ export default function contribute(server: PluginServerContext) {
           }
           console.error("[mcp-switchboard] oauthSkipped", entry.name);
         });
+        const composio = current.values.composio;
+        if (managedReady && composio?.enabled) {
+          try {
+            const config = managed.gateway.resolveComposio(request.agentId);
+            if (config) return { ...request, mcpServers: { ...request.mcpServers, ...mcpServers, [composio.name]: config } };
+          } catch {
+            console.error("[switchboard] composio unavailable");
+          }
+        }
         if (mcpServers) return { ...request, mcpServers: { ...request.mcpServers, ...mcpServers } };
       } else {
         console.error("[mcp-switchboard] Skipping MCP injection: settings are unavailable or invalid.");
