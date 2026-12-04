@@ -2,7 +2,7 @@ import type { PluginServerContext, PluginSettings } from "@getpaseo/plugin/serve
 import {
   credentialsClearRpc, oauthDisconnectRpc, oauthFinishRpc, oauthResourceKey, oauthStartRpc, oauthStatusRpc,
 } from "../shared/oauth-contracts.ts";
-import type { switchboardSettings } from "../shared/switchboard.ts";
+import type { OAuthEntry, switchboardSettings } from "../shared/switchboard.ts";
 import {
   composioAccountsRpc, composioConnectedAppsRpc, composioConnectRpc, composioIconRpc, composioKeyRpc, composioLogoutRpc,
   composioRemoveRpc, composioRenameRpc, composioStartRpc, composioStatusRpc, composioToolkitsRpc, composioToolsRpc,
@@ -105,6 +105,13 @@ export function registerOAuth(server: PluginServerContext, settings: PluginSetti
 
   return {
     gateway,
+    async localAvailability() {
+      await store.ready;
+      return {
+        oauth: (entry: OAuthEntry) => auth.canRoute(oauthResourceKey(entry.config.url)),
+        composio: composio.canRoute,
+      };
+    },
     async close() {
       try {
         await Promise.all([auth.stop(), composio.stop()]);
