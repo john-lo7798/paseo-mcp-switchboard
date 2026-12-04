@@ -3,7 +3,7 @@ import { Modal, SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/p
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { isOAuthEndpoint, oauthResourceKey } from "../shared/oauth-contracts.ts";
-import { isReservedServerName, McpServerConfig, serverName, type ServerEntry } from "../shared/switchboard.ts";
+import { isReservedServerName, McpServerConfig, serverName, type ServerDraft, type ServerEntry } from "../shared/switchboard.ts";
 import { ActionButton, Callout, Field, type Theme } from "./controls";
 import { messages } from "./messages";
 
@@ -51,7 +51,7 @@ export function ServerEditor({ theme, open, entry, names, saving, onClose, onSav
   names: ReadonlySet<ServerEntry["name"]>;
   saving: boolean;
   onClose: () => void;
-  onSave: (entry: ServerEntry) => Promise<SaveError | undefined>;
+  onSave: (entry: ServerDraft) => Promise<SaveError | undefined>;
 }) {
   const { t } = useTranslation(messages);
   const stdio = entry?.config.type === "stdio" ? entry.config : undefined;
@@ -94,7 +94,7 @@ export function ServerEditor({ theme, open, entry, names, saving, onClose, onSav
       setError(type === "stdio" ? "invalidCommand" : "invalidUrl");
       return;
     }
-    let nextEntry: ServerEntry;
+    let nextEntry: ServerDraft;
     if (oauth && parsed.data.type === "http") {
       if (!isOAuthEndpoint(parsed.data.url)) {
         setError("oauthHttpsRequired");

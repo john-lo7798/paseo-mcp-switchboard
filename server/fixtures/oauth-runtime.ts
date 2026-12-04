@@ -12,8 +12,8 @@ export const baseRequest: PluginSessionOpenRequest = {
   agentId: "fixture-agent", workspaceId: null, provider: "codex", cwd: "/tmp", reason: "resume", purpose: "interactive",
   title: null, background: false, labels: {}, metadata: {}, tools: [], env: {}, mcpServers: {},
 };
-export const staticEntry = { name: "static", enabled: true, config: { type: "stdio", command: "fixture-command" } } as const;
-export const entries = (url: string) => [staticEntry, { name: "managed", enabled: true, auth: "oauth", config: {
+export const staticEntry = { id: "static", name: "static", enabled: true, config: { type: "stdio", command: "fixture-command" } } as const;
+export const entries = (url: string) => [staticEntry, { id: "managed", name: "managed", enabled: true, auth: "oauth", config: {
   type: "http", url, alwaysLoad: true,
   headers: { "Authorization": "ignored-static-secret", Cookie: "ignored-cookie", "X-Configured": "configured" },
 } }];

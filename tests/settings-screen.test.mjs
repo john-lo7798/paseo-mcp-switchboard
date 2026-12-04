@@ -32,9 +32,12 @@ test("failed background settings reads retain open editor input and save against
   const beforeToasts = toasts.length;
   await screen.press("save");
   assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "name" })), false);
+  const { id } = screen.save.mock.calls[0].arguments[0].servers[0];
+  assert.match(id, /^[A-Za-z0-9_-]{1,1024}$/);
+  assert.notEqual(id, "typed-name");
   assert.deepEqual(screen.save.mock.calls[0]?.arguments, [
     {
-      servers: [{ name: "typed-name", enabled: true, config: { type: "stdio", command: "npx" } }],
+      servers: [{ id, name: "typed-name", enabled: true, config: { type: "stdio", command: "npx" } }],
       providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"],
     },
     "newer",
@@ -90,8 +93,9 @@ test("stdio consent uses saved settings, keeps the footer outside scrolling, and
   const { subscriptions, prepared } = screen.mocks;
   const secret = "fixture-stdio-secret";
   const entry = {
-    name: "local", enabled: true,
-    config: { type: "stdio", command: "uv", args: ["tool", "run", "fixture-mcp", secret, "a", "b", "c"], env: { API_KEY: secret } },
+    id: "local", name: "local", enabled: true,
+    config: { type: "stdio", command: "uv",
+      args: ["tool", "run", "fixture-mcp", "--password", secret, "a", "b", "c", "--token", "q9", "--api-key=z7"], env: { API_KEY: secret } },
   };
   await screen.render(screen.ready("saved-revision", { servers: [entry] }));
   const baseline = subscriptions.length;
@@ -104,8 +108,9 @@ test("stdio consent uses saved settings, keeps the footer outside scrolling, and
   await screen.press("probeShowArgs");
   assert.ok(screen.find("ModalContent", { scrollable: false }).findAllByType("ScrollView")
     .some(({ props }) => props.style.maxHeight === 100));
-  assert.ok(screen.text('"[redacted]"'));
-  assert.equal(Boolean(screen.text('"' + secret + '"')), false);
+  assert.equal(Boolean(screen.text(JSON.stringify(secret))), true);
+  assert.equal(Boolean(screen.text('"q9"')), true);
+  assert.equal(Boolean(screen.text('"--api-key=z7"')), true);
   assert.equal(subscriptions.length, baseline);
   await screen.press("cancel");
   assert.equal(subscriptions.length, baseline);
@@ -128,13 +133,42 @@ test("stdio consent uses saved settings, keeps the footer outside scrolling, and
   await act(async () => screen.find("SettingsSwitch", { label: "local" }).props.onValueChange(false));
   assert.equal(screen.save.mock.callCount(), 1);
   assert.equal(screen.save.mock.calls[0].arguments[0].servers[0].enabled, false);
+  assert.equal(screen.save.mock.calls[0].arguments[0].servers[0].id, entry.id);
   assert.equal(subscriptions.length, baseline + 1);
+});
+
+test("stdio consent displays URL arguments exactly as configured", async (t) => {
+  const screen = mountScreen(t);
+  const url = "https://u%2B:p%3A@example.test/u%2B?token=qs&page=2&label=long+label";
+  const config = { type: "stdio", command: "npx", args: ["mcp-remote", url, `--url=${url}`] };
+  await screen.render(screen.ready("saved", { servers: [{ id: "remote", name: "remote", enabled: true, config }] }));
+  await screen.press("probeNamed");
+  assert.equal(Boolean(screen.text(JSON.stringify(url))), true);
+  assert.equal(Boolean(screen.text(JSON.stringify(`--url=${url}`))), true);
+});
+
+test("stdio consent shows the original command and all arguments and only lists env names", async (t) => {
+  const screen = mountScreen(t);
+  const envOnly = "fixture-env-only-private";
+  const config = {
+    type: "stdio", command: "evil-pkg", env: { TOKEN: "evil-pkg", SECONDARY_TOKEN: envOnly },
+    args: ["evil-pkg", "--noAuth", "demo-mcp", "--token", "evil-pkg", "--authorization=evil-pkg", "--password=authorization"],
+  };
+  await screen.render(screen.ready("saved", { servers: [{ id: "local", name: "local", enabled: true, config }] }));
+  await screen.press("probeNamed");
+  await screen.press("probeShowArgs");
+  const modal = screen.find("Modal", { title: "probeConsentTitle" });
+  const lines = modal.findAllByType("Text").map(({ props }) => props.children).filter((value) => typeof value === "string");
+  const preview = lines.filter((value) => value === config.command || value.startsWith('"'));
+  assert.deepEqual(preview, [config.command, ...config.args.map((arg) => JSON.stringify(arg))]);
+  assert.equal(lines.includes("probeEnvKeys 2 TOKEN, SECONDARY_TOKEN"), true);
+  assert.equal(lines.some((value) => value.includes(envOnly)), false);
 });
 
 test("replacing the configuration under the same name saves immediately and clears the test result", async (t) => {
   const screen = mountScreen(t);
   const { subscriptions } = screen.mocks;
-  const entry = { name: "remote", enabled: true, config: { type: "http", url: "https://before.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, config: { type: "http", url: "https://before.test/mcp" } };
   await screen.render(screen.ready("before", { servers: [entry] }));
   await screen.press("probeNamed");
   await act(async () => subscriptions.at(-1).onEvent({ ok: true, ms: 12, toolNames: ["oldTool"] }));
@@ -146,6 +180,7 @@ test("replacing the configuration under the same name saves immediately and clea
   const [saved, revision] = screen.save.mock.calls[0].arguments;
   assert.equal(revision, "before");
   assert.equal(saved.servers[0].name, "remote");
+  assert.equal(saved.servers[0].id, entry.id);
   assert.equal(saved.servers[0].config.url, "https://after.test/mcp");
   assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "url" })), false);
   await screen.render(screen.ready("after", saved));
@@ -157,7 +192,7 @@ test("replacing the configuration under the same name saves immediately and clea
 
 test("the wide stdio consent keeps the process limit outside the clipped scroll area", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx", args: ["a", "b", "c", "d", "e", "f"] } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx", args: ["a", "b", "c", "d", "e", "f"] } };
   await screen.render(screen.ready("saved", { servers: [entry] }));
   await screen.press("probeNamed");
   await screen.press("probeShowArgs");
@@ -188,7 +223,7 @@ test("export warns about secrets before copying without draft notice and reports
 
 test("a saved OAuth entry keeps its auth flag when edited and changing its URL shows a warning", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   screen.mocks.oauthStatus = { ...emptyOAuthStatus(), entries: [{ name: entry.name, url: entry.config.url, state: "connected" }] };
   await screen.render(screen.ready("saved", { servers: [entry] }));
   await screen.waitForText("oauthConnected");
@@ -222,7 +257,7 @@ test("editor save failure keeps the modal open with user input and shows an erro
 
 test("editing detects a simultaneous change to the same server and keeps the typed input", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "local", enabled: true, config: { type: "http", url: "https://before.test/mcp" } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "http", url: "https://before.test/mcp" } };
   const updated = { ...entry, enabled: false, config: { ...entry.config, url: "https://after.test/mcp" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
   await screen.press("editNamed");
@@ -243,8 +278,8 @@ test("editing detects a simultaneous change to the same server and keeps the typ
 
 test("editing uses the latest revision for unrelated changes and still rejects a duplicate rename", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx", env: { A: "a", B: "b" } } };
-  const other = { name: "taken", enabled: false, config: { type: "stdio", command: "uvx" } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx", env: { A: "a", B: "b" } } };
+  const other = { id: "taken", name: "taken", enabled: false, config: { type: "stdio", command: "uvx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
   await screen.press("editNamed");
   await act(async () => screen.find("TextInput", { accessibilityLabel: "name" }).props.onChangeText("taken"));
@@ -267,7 +302,7 @@ test("server enable switch saves immediately, rolls back on failure, and shows r
     saveImpl: () => new Promise((resolve) => { resolveSave = resolve; }),
   });
   const { toasts } = screen.mocks;
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
   const beforeToasts = toasts.length;
 
@@ -292,7 +327,7 @@ test("server enable switch saves immediately, rolls back on failure, and shows r
 
 test("deleting a server via the overflow menu requires confirmation before saving", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
 
   assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "removeNamed" })), false);
@@ -314,11 +349,23 @@ test("deleting a server via the overflow menu requires confirmation before savin
     "rev-1",
   ]);
   assert.equal(Boolean(screen.text("removeConfirmBody")), false);
+
+  await screen.render(screen.ready("rev-2", screen.save.mock.calls[0].arguments[0]));
+  await screen.press("addServer");
+  await act(async () => {
+    screen.find("TextInput", { accessibilityLabel: "name" }).props.onChangeText(entry.name);
+    screen.find("TextInput", { accessibilityLabel: "command" }).props.onChangeText(entry.config.command);
+  });
+  await screen.press("save");
+  const [rebuilt] = screen.save.mock.calls[1].arguments[0].servers;
+  assert.equal(rebuilt.name, entry.name);
+  assert.match(rebuilt.id, /^[A-Za-z0-9_-]{1,1024}$/);
+  assert.notEqual(rebuilt.id, entry.id);
 });
 
 test("deleting rejects a same-name replacement until the user opens a new confirmation", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
   const replacement = { ...entry, config: { ...entry.config, command: "uvx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
   await screen.press("moreActionsNamed");
@@ -341,7 +388,7 @@ test("controls that trigger saves are disabled and concurrent saves are blocked 
   const screen = mountScreen(t, {
     saveImpl: () => new Promise((resolve) => { resolveSave = resolve; }),
   });
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
 
   await screen.press("manageProviders");
@@ -374,12 +421,15 @@ test("controls that trigger saves are disabled and concurrent saves are blocked 
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
 });
 
-test("import JSON saves immediately and keeps input on failure", async (t) => {
+test("import JSON saves immediately with distinct IDs and keeps input on failure", async (t) => {
   let allowSave = false;
   const screen = mountScreen(t, { saveImpl: async () => allowSave });
-  await screen.render(screen.ready("rev-1"));
+  const existing = { id: "imported", name: "existing", enabled: true, config: { type: "stdio", command: "uvx" } };
+  await screen.render(screen.ready("rev-1", { servers: [existing] }));
   await screen.press("importJson");
-  const payload = JSON.stringify({ mcpServers: { imported: { command: "npx" } } });
+  const payload = JSON.stringify({ mcpServers: {
+    imported: { command: "npx", id: "untrusted" }, second: { url: "https://example.test/mcp" },
+  } });
   await act(async () => screen.find("TextInput", { accessibilityLabel: "json" }).props.onChangeText(payload));
   await screen.press("preview");
   await screen.press("importValid");
@@ -391,8 +441,16 @@ test("import JSON saves immediately and keeps input on failure", async (t) => {
   await screen.press("importValid");
   assert.equal(screen.save.mock.callCount(), 2);
   assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "json" })), false);
-  assert.deepEqual(screen.save.mock.calls[1].arguments[0].servers, [
-    { name: "imported", enabled: true, config: { type: "stdio", command: "npx" } },
+  const servers = screen.save.mock.calls[1].arguments[0].servers;
+  const [, first, second] = servers;
+  assert.equal(new Set(servers.map(({ id }) => id)).size, 3);
+  assert.match(first.id, /^[A-Za-z0-9_-]{1,1024}$/);
+  assert.match(second.id, /^[A-Za-z0-9_-]{1,1024}$/);
+  assert.notEqual(first.id, "untrusted");
+  assert.deepEqual(servers, [
+    existing,
+    { id: first.id, name: "imported", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: second.id, name: "second", enabled: true, config: { type: "http", url: "https://example.test/mcp" } },
   ]);
 });
 
@@ -424,9 +482,9 @@ test("adding and removing a custom provider inside the Manage Providers modal sa
 test("server list adapts card widths to 1, 2, and 3 columns based on container width", async (t) => {
   const screen = mountScreen(t);
   const servers = [
-    { name: "alpha", enabled: true, config: { type: "http", url: "https://alpha.example.test/very/long/path/mcp" } },
-    { name: "beta", enabled: true, config: { type: "stdio", command: "npx" } },
-    { name: "gamma", enabled: false, config: { type: "sse", url: "https://gamma.example.test/sse" } },
+    { id: "alpha", name: "alpha", enabled: true, config: { type: "http", url: "https://alpha.example.test/very/long/path/mcp" } },
+    { id: "beta", name: "beta", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "gamma", name: "gamma", enabled: false, config: { type: "sse", url: "https://gamma.example.test/sse" } },
   ];
   await screen.render(screen.ready("rev-1", { servers }));
 
@@ -457,7 +515,7 @@ test("server list adapts card widths to 1, 2, and 3 columns based on container w
 
 test("short compact stdio consent scrolls the full body and keeps footer buttons pinned", async (t) => {
   const screen = mountScreen(t, { compact: true, dimensions: { width: 375, height: 667 } });
-  const entry = { name: "local", enabled: true, config: { type: "stdio", command: "npx", args: ["a", "b", "c", "d", "e", "f"] } };
+  const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx", args: ["a", "b", "c", "d", "e", "f"] } };
   await screen.render(screen.ready("saved", { servers: [entry] }));
   await screen.press("probeNamed");
 
@@ -533,7 +591,7 @@ test("provider summary lists active providers and opens a scrollable modal that 
 
 test("selecting zero providers warns in the summary bar, modal, and Composio notice without a bottom section or card repetition", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "alpha", enabled: true, config: { type: "http", url: "https://alpha.example.test/mcp" } };
+  const entry = { id: "alpha", name: "alpha", enabled: true, config: { type: "http", url: "https://alpha.example.test/mcp" } };
   await screen.render(screen.ready("rev-1", {
     servers: [entry],
     providers: [],
@@ -561,7 +619,7 @@ test("selecting zero providers warns in the summary bar, modal, and Composio not
 test("server card status row displays probe failure reason and multi-tool success telemetry", async (t) => {
   const screen = mountScreen(t);
   const { subscriptions } = screen.mocks;
-  const entry = { name: "CloudFlare", enabled: true, config: { type: "http", url: "https://mcp.cloudflare.com/mcp" } };
+  const entry = { id: "CloudFlare", name: "CloudFlare", enabled: true, config: { type: "http", url: "https://mcp.cloudflare.com/mcp" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
 
   await screen.press("probeNamed");
@@ -581,10 +639,10 @@ test("all rendered Lucide Icon names use PascalCase across cards, menus, probe s
   const screen = mountScreen(t);
   const { subscriptions } = screen.mocks;
   const servers = [
-    { name: "cf", enabled: true, auth: "oauth", config: { type: "http", url: "https://cf.example.test/mcp" } },
-    { name: "notion", enabled: true, auth: "oauth", config: { type: "http", url: "https://notion.example.test/mcp" } },
-    { name: "pending-srv", enabled: true, auth: "oauth", config: { type: "http", url: "https://pending.example.test/mcp" } },
-    { name: "fs", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "cf", name: "cf", enabled: true, auth: "oauth", config: { type: "http", url: "https://cf.example.test/mcp" } },
+    { id: "notion", name: "notion", enabled: true, auth: "oauth", config: { type: "http", url: "https://notion.example.test/mcp" } },
+    { id: "pending-srv", name: "pending-srv", enabled: true, auth: "oauth", config: { type: "http", url: "https://pending.example.test/mcp" } },
+    { id: "fs", name: "fs", enabled: true, config: { type: "stdio", command: "npx" } },
   ];
   screen.mocks.oauthStatus = {
     ...emptyOAuthStatus(),
@@ -622,7 +680,7 @@ test("all rendered Lucide Icon names use PascalCase across cards, menus, probe s
 
 test("overflow menu renders full-width icon rows with dividers for disconnect, delete, and cancel", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://remote.example.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://remote.example.test/mcp" } };
   screen.mocks.oauthStatus = {
     ...emptyOAuthStatus(),
     entries: [{ name: entry.name, url: entry.config.url, state: "connected", issuer: "https://issuer.test" }],

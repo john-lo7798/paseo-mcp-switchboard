@@ -59,6 +59,29 @@ test("expired tokens refresh before proxying and invalid_grant is terminal", asy
   assert.equal(record.tokens, undefined);
 });
 
+test("renaming preserves the OAuth gateway route and deleting and recreating retires it", async (t) => {
+  const fixture = await oauthFixture(t);
+  const { home } = await oauthHome(t);
+  const app = runtime(t, home, fixture.resource);
+  await login(app, fixture);
+  const original = await managedConfig(app);
+  const entry = { ...entries(fixture.resource)[1], id: "managed", name: "renamed" };
+  app.setEntries([entry]);
+  const renamed = await managedConfig(app, "renamed");
+  assert.equal(renamed.url, original.url);
+  assert.equal(renamed.headers?.Authorization, original.headers?.Authorization);
+  assert.equal((await useMcp(original)).status, 200);
+
+  app.setEntries([]);
+  assert.equal((await useMcp(original)).status, 403);
+  app.setEntries([{ ...entry, id: "replacement" }]);
+  const replacement = await managedConfig(app, "renamed");
+  assert.equal(new URL(replacement.url).pathname, "/mcp/replacement/fixture-agent");
+  assert.equal((await useMcp(original)).status, 403);
+  assert.equal((await useMcp({ ...replacement, headers: original.headers })).status, 401);
+  assert.equal((await useMcp(replacement)).status, 200);
+});
+
 test("gateway streams MCP data and aborts upstream when the caller disconnects", { timeout: 5000 }, async (t) => {
   const fixture = await oauthFixture(t);
   const { home } = await oauthHome(t);
@@ -167,7 +190,7 @@ for (const action of ["disconnect", "clear"] as const) {
     const other = await oauthFixture(t);
     const { home } = await oauthHome(t);
     const app = runtime(t, home, fixture.resource);
-    app.setEntries([...entries(fixture.resource), { ...entries(other.resource)[1], name: "other" }]);
+    app.setEntries([...entries(fixture.resource), { ...entries(other.resource)[1], id: "other", name: "other" }]);
     await login(app, fixture);
     const prepared = await app.rpc(oauthStartRpc, { name: "other" });
     assert.deepEqual(await app.rpc(oauthFinishRpc, { callbackUrl: callback(prepared.url, other).href }), { ok: true });

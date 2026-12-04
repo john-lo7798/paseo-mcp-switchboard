@@ -3,7 +3,6 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import { prepareTestRpc, testSubscription, type ProbeInput, type ProbeResult, type ProbeTarget } from "../shared/connection-contracts.ts";
-import { redactValues } from "../shared/redact.ts";
 import type { McpServerConfig, ServerEntry } from "../shared/switchboard.ts";
 import { ActionButton, type Theme } from "./controls";
 import { messages } from "./messages";
@@ -35,7 +34,6 @@ function Consent({ intent, hostLabel, theme, compact, onConfirm, onCancel }: {
   const { config } = intent;
   const args = config.args ?? [];
   const envKeys = Object.keys(config.env ?? {});
-  const redact = redactValues(Object.values(config.env ?? {}));
   const [expanded, setExpanded] = useState(args.length <= 5);
   const scrollMaxHeight = compact
     ? Math.min(260, Math.max(140, Math.floor(height * 0.42)))
@@ -77,7 +75,7 @@ function Consent({ intent, hostLabel, theme, compact, onConfirm, onCancel }: {
                 paddingHorizontal: 10,
               }}
             >
-              <Text selectable style={{ color: colors.foreground, fontFamily: "monospace" }}>{redact(config.command)}</Text>
+              <Text selectable style={{ color: colors.foreground, fontFamily: "monospace" }}>{config.command}</Text>
             </View>
           </View>
           {args.length ? (
@@ -102,7 +100,7 @@ function Consent({ intent, hostLabel, theme, compact, onConfirm, onCancel }: {
                   contentContainerStyle={{ padding: 10, gap: 4 }}
                 >
                   {args.map((arg, index) => (
-                    <Text key={index} selectable style={{ color: colors.foreground, fontFamily: "monospace" }}>{JSON.stringify(redact(arg))}</Text>
+                    <Text key={index} selectable style={{ color: colors.foreground, fontFamily: "monospace" }}>{JSON.stringify(arg)}</Text>
                   ))}
                 </ScrollView>
               ) : null}

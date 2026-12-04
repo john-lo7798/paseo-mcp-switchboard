@@ -4,7 +4,7 @@ import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { switchboardSettings, type SwitchboardValues } from "../../shared/switchboard.ts";
 import { startPlugin } from "./plugin.ts";
 
-export const staticEntry = { name: "static", enabled: true, config: { type: "http", url: "https://example.test" } } as const;
+export const staticEntry = { id: "static", name: "static", enabled: true, config: { type: "http", url: "https://example.test" } } as const;
 export const initial = { servers: [staticEntry], composio: { enabled: true, name: "composio" } };
 const baseRequest: PluginSessionOpenRequest = {
   agentId: "test-agent", workspaceId: null, provider: "codex", cwd: "/tmp", reason: "resume", purpose: "interactive",

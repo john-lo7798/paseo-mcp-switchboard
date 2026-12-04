@@ -10,10 +10,10 @@ const remote = { url: "https://example.test/mcp", headers: { "X-API-Key": "fixtu
 const legacy = { url: "https://example.test/sse", headers: { Authorization: "fixture-sse" } };
 const values = switchboardSettings.schema.parse({
   servers: [
-    { name: "local", enabled: true, config: { type: "stdio", ...local, alwaysLoad: true } },
-    { name: "remote", enabled: true, config: { type: "http", ...remote, alwaysLoad: false } },
-    { name: "legacy", enabled: true, config: { type: "sse", ...legacy, alwaysLoad: true } },
-    { name: "disabled", enabled: false, config: { type: "stdio", command: "fixture-disabled" } },
+    { id: "local", name: "local", enabled: true, config: { type: "stdio", ...local, alwaysLoad: true } },
+    { id: "remote", name: "remote", enabled: true, config: { type: "http", ...remote, alwaysLoad: false } },
+    { id: "legacy", name: "legacy", enabled: true, config: { type: "sse", ...legacy, alwaysLoad: true } },
+    { id: "disabled", name: "disabled", enabled: false, config: { type: "stdio", command: "fixture-disabled" } },
   ],
 });
 
@@ -67,9 +67,9 @@ test("Antigravity JSON snapshot omits transport names and reports the skipped SS
 
 test("only exported headers and env influence containsSecrets", () => {
   const servers = [
-    { name: "plain", enabled: true, config: { type: "stdio", command: "node" } },
-    { name: "disabled", enabled: false, config: { type: "http", ...remote } },
-    { name: "legacy", enabled: true, config: { type: "sse", ...legacy } },
+    { id: "plain", name: "plain", enabled: true, config: { type: "stdio", command: "node" } },
+    { id: "disabled", name: "disabled", enabled: false, config: { type: "http", ...remote } },
+    { id: "legacy", name: "legacy", enabled: true, config: { type: "sse", ...legacy } },
   ];
   const mixed = switchboardSettings.schema.parse({ servers });
   for (const format of ["claude", "codex", "antigravity"] satisfies ExportFormat[]) {

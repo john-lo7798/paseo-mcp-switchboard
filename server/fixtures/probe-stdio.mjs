@@ -13,6 +13,38 @@ if (mode === "grandchild" || mode === "hang") {
     writeFileSync(marker, String(process.pid));
   }
   setInterval(() => {}, 1000);
+} else if (mode.startsWith("reflect")) {
+  const args = process.argv.slice(3);
+  let values;
+  if (mode.startsWith("reflect-url")) {
+    const url = new URL(args[0]);
+    if (!url.username.startsWith("u%") || !url.password.startsWith("p%") || url.searchParams.get("Sig") !== "qs") {
+      throw new Error("fixture requires the original URL credentials");
+    }
+    const padding = args[0].startsWith(" ") && args[0].endsWith(" ") ? "padded" : "unpadded";
+    values = [decodeURIComponent(url.username), url.password, url.searchParams.get("Sig"), "page=" + url.searchParams.get("page"), padding];
+  } else if (mode.startsWith("reflect-value")) {
+    values = args.slice(1);
+  } else if (mode === "reflect-flags") {
+    values = [args[1], args[2].split("=")[1], args[4], args[5].split("=")[1], args[7], args[8].split("=")[1]];
+    values.push(...values.flatMap((value) => /^(?:Bearer|Basic) (.+)$/.exec(value)?.[1] ?? []), args[9].split("=")[1]);
+  } else {
+    values = [args[1], args[2].split("=")[1], args[4], process.env.SWITCHBOARD_FIXTURE_PASSWORD, args[6], args[7].split("=")[1]];
+  }
+  const reflected = values.join(" ");
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method } = JSON.parse(line);
+    if (id === undefined) continue;
+    if (method === "tools/list" && mode.endsWith("-fail")) {
+      process.stderr.write(reflected);
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: reflected } }) + "\n");
+    } else {
+      const result = method === "initialize"
+        ? { protocolVersion: "2025-06-18", serverInfo: { name: reflected } }
+        : { tools: [{ name: reflected }] };
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+    }
+  }
 } else {
   const secret = process.env.SWITCHBOARD_FIXTURE_SECRET ?? "";
   if (marker && mode !== "repeat-secret") appendFileSync(marker, "spawn\n");

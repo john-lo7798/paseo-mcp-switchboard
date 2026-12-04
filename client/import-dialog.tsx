@@ -2,17 +2,17 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Modal } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { parseImport, type ImportResult, type ServerEntry } from "../shared/switchboard.ts";
+import { parseImport, type ImportResult, type ServerDraft } from "../shared/switchboard.ts";
 import { ActionButton, Field, type Theme } from "./controls";
 import { messages } from "./messages";
 
 export function ImportDialog({ theme, open, names, saving, onClose, onSave }: {
   theme: Theme;
   open: boolean;
-  names: ReadonlySet<ServerEntry["name"]>;
+  names: ReadonlySet<string>;
   saving: boolean;
   onClose: () => void;
-  onSave: (entries: ServerEntry[]) => Promise<"dialogSaveError" | undefined>;
+  onSave: (entries: ServerDraft[]) => Promise<"dialogSaveError" | undefined>;
 }) {
   const { t } = useTranslation(messages);
   const [text, setText] = useState("");

@@ -5,7 +5,7 @@ import { addAbortSignal } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProbeResult } from "../shared/connection-contracts.ts";
-import { redactValues } from "../shared/redact.ts";
+import { redactableFields, redactValues, secretArgumentValues, secretUrlValues } from "../shared/redact.ts";
 import { isRecord, type McpServerConfig } from "../shared/switchboard.ts";
 import { PLUGIN_VERSION } from "../shared/version.ts";
 import { nodeAbortSignal } from "./abort-signal.ts";
@@ -259,12 +259,9 @@ export async function probeConnection(config: McpServerConfig, parent: AbortSign
   const deadline = nodeAbortSignal.timeout(timeoutMs ?? (config.type === "stdio" ? 60_000 : 20_000));
   const signal = nodeAbortSignal.any([parent, deadline]);
   const env = config.type === "stdio" ? { ...process.env, ...config.env } : process.env;
-  const values = Object.values(config.type === "stdio" ? env : config.headers ?? {});
-  const secrets = values.flatMap((value) => {
-    if (!value) return [];
-    const token = /^\s*(?:Bearer|Basic)\s+(\S+)\s*$/i.exec(value)?.[1];
-    return token ? [value, value.trim(), token] : [value, value.trim()];
-  }).filter((value) => value.length >= 8);
+  const secrets = config.type === "stdio"
+    ? [...redactableFields(env), ...secretArgumentValues(config.args ?? [])]
+    : [...redactableFields(config.headers ?? {}), ...secretUrlValues(config.url)];
   let transport: Transport | undefined;
   let version: string | undefined;
   let stage: Stage = config.type === "stdio" ? "spawn" : "connect";

@@ -16,6 +16,7 @@ import {
   isOAuthEntry,
   isRecord,
   nativeConflictsRpc,
+  type ServerDraft,
   type ServerEntry,
   switchboardSettings,
   type SwitchboardValues,
@@ -36,6 +37,8 @@ type Dialog =
   | { kind: "edit"; base: Snapshot; entry?: ServerEntry }
   | { kind: "import"; base: Snapshot }
   | { kind: "delete"; base: Snapshot; entry: ServerEntry; error?: "dialogSaveError" | "serverDeleteConflict" };
+
+let nextServerId = 0;
 
 function entrySnapshot(entry: ServerEntry) {
   return JSON.stringify(entry, (_key, value: unknown) => isRecord(value)
@@ -144,6 +147,17 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
       savingRef.current = false;
       setPendingValues(null);
     }
+  }
+
+  function addServers(drafts: ServerDraft[]) {
+    const ids = new Set(baseValues.servers.map(({ id }) => id));
+    const prefix = `srv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const added = drafts.map((draft) => {
+      let id: string;
+      do { id = `${prefix}-${nextServerId++}`; } while (ids.has(id));
+      return { ...draft, id };
+    });
+    return commit({ ...baseValues, servers: [...baseValues.servers, ...added] });
   }
 
   function updateProviders(provider: string, enabled: boolean) {
@@ -458,11 +472,12 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           saving={busy}
           onClose={() => setDialog(null)}
           onSave={async (entry) => {
-            if (dialog.entry && !matchesSavedEntry(dialog.entry)) return "serverEditConflict";
-            const entries = dialog.entry
-              ? baseValues.servers.map((server) => server.name === dialog.entry?.name ? entry : server)
-              : [...baseValues.servers, entry];
-            const ok = await commit({ ...baseValues, servers: entries });
+            const original = dialog.entry;
+            if (original && !matchesSavedEntry(original)) return "serverEditConflict";
+            const ok = original
+              ? await commit({ ...baseValues, servers: baseValues.servers.map((server) =>
+                server.id === original.id ? { ...entry, id: original.id } : server) })
+              : await addServers([entry]);
             if (ok) setDialog(null);
             else return "dialogSaveError";
           }}
@@ -475,7 +490,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           saving={busy}
           onClose={() => setDialog(null)}
           onSave={async (entries) => {
-            const ok = await commit({ ...baseValues, servers: [...baseValues.servers, ...entries] });
+            const ok = await addServers(entries);
             if (ok) setDialog(null);
             else return "dialogSaveError";
           }}

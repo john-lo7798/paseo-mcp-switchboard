@@ -34,12 +34,14 @@ export const serverName = z.string()
   .refine((name) => !isReservedServerName(name), "reservedName");
 
 const serverEntry = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]+$/),
   name: serverName,
   enabled: z.boolean(),
   config: McpServerConfig,
   auth: z.literal("oauth").optional(),
 });
 export type ServerEntry = z.infer<typeof serverEntry>;
+export type ServerDraft = Omit<ServerEntry, "id">;
 export type OAuthEntry = ServerEntry & { auth: "oauth"; config: Extract<McpServerConfig, { type: "http" }> };
 
 export function isOAuthEntry(entry: ServerEntry): entry is OAuthEntry {
@@ -53,7 +55,16 @@ export type ComposioSettings = z.infer<typeof composioSettings>;
 export const switchboardSettings = defineSettings({
   id: "switchboard",
   scope: "host",
-  version: 1,
+  version: 2,
+  migrate(values, fromVersion) {
+    if (fromVersion !== 1 || !isRecord(values) || !Array.isArray(values.servers)) return values;
+    return {
+      ...values,
+      servers: values.servers.map((entry: unknown) => isRecord(entry) && typeof entry.name === "string" && !Object.hasOwn(entry, "id")
+        ? { ...entry, id: entry.name }
+        : entry),
+    };
+  },
   schema: z.object({
     servers: z.array(serverEntry.superRefine((entry, ctx) => {
       if (entry.auth && (!isOAuthEntry(entry) || !isOAuthEndpoint(entry.config.url))) {
@@ -65,8 +76,13 @@ export const switchboardSettings = defineSettings({
     providers: z.array(z.string().trim().min(1)).default(DEFAULT_PROVIDERS),
     composio: composioSettings.optional(),
   }).superRefine(({ servers, composio }, ctx) => {
+    const ids = new Set<string>();
     const names = new Set<string>();
-    servers.forEach(({ name }, index) => {
+    servers.forEach(({ id, name }, index) => {
+      if (ids.has(id)) {
+        ctx.addIssue({ code: "custom", path: ["servers", index, "id"], message: "duplicateId" });
+      }
+      ids.add(id);
       if (names.has(name)) {
         ctx.addIssue({ code: "custom", path: ["servers", index, "name"], message: "duplicateName" });
       }
@@ -100,7 +116,7 @@ type ImportIssue =
   | { reason: "invalidJson" | "invalidMap" }
   | { name: string; reason: "invalidName" | "reservedName" | "invalidConfig" | "duplicateImportName" };
 
-export type ImportResult = { servers: ServerEntry[]; issues: ImportIssue[] };
+export type ImportResult = { servers: ServerDraft[]; issues: ImportIssue[] };
 
 function parseConfig(raw: unknown) {
   const config = isRecord(raw) && raw.type === undefined
@@ -155,7 +171,7 @@ export function parseImport(text: string): ImportResult {
   const entries = wrapped ? root.mcpServers : root;
   if (!isRecord(entries)) return { servers: [], issues: [{ reason: "invalidMap" }] };
 
-  const servers: ServerEntry[] = [];
+  const servers: ServerDraft[] = [];
   const issues: ImportIssue[] = [];
   for (const [name, raw] of Object.entries(entries)) {
     if (!serverName.safeParse(name).success) {

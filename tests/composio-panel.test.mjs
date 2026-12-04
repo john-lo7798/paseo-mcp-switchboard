@@ -59,7 +59,7 @@ test("Composio blocks enabling a duplicate default name and preserves the name d
   const input = () => screen.find("TextInput", { accessibilityLabel: "composioServerName" });
   const toggle = () => screen.find("SettingsSwitch", { label: "composioEnable" });
   await screen.render(screen.ready("one", {
-    servers: [{ name: "composio", enabled: true, config: { type: "stdio", command: "npx" } }],
+    servers: [{ id: "composio", name: "composio", enabled: true, config: { type: "stdio", command: "npx" } }],
   }));
   await act(async () => input().props.onChangeText("my-router"));
   await act(async () => toggle().props.onValueChange(true));

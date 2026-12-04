@@ -30,7 +30,7 @@ test("saving a new OAuth entry immediately refreshes status and shows the sign-i
 test("a newly mounted screen resumes server-side pending OAuth and accepts pasted callbacks", async (t) => {
   const screen = mountScreen(t);
   const { openedAuthorizationUrls, finishedCallbacks } = screen.mocks;
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   const authorization = "https://authorization.test/authorize?state=fixture";
   screen.mocks.oauthStatus = { ...emptyOAuthStatus(), entries: [{
     name: entry.name, url: entry.config.url, state: "pending", issuer: "https://issuer.test", crossDomain: true,
@@ -52,7 +52,7 @@ test("a newly mounted screen resumes server-side pending OAuth and accepts paste
 
 test("a callback mismatch while sign-in is pending prompts recopying the address", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   screen.mocks.oauthStatus = { ...emptyOAuthStatus(), entries: [{ name: entry.name, url: entry.config.url, state: "pending", issuer: "https://issuer.test",
     pending: { url: "https://issuer.test/authorize", authorizationOrigin: "https://issuer.test", expiresAt: Date.now() + 60_000 },
   }] };
@@ -74,7 +74,7 @@ test("a callback mismatch while sign-in is pending prompts recopying the address
 test("expired OAuth sign-in shows a toast after the pending panel closes", async (t) => {
   const screen = mountScreen(t);
   const { toasts } = screen.mocks;
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   screen.mocks.oauthStatus = { ...emptyOAuthStatus(), entries: [{ name: entry.name, url: entry.config.url, state: "pending", issuer: "https://issuer.test",
     pending: { url: "https://issuer.test/authorize", authorizationOrigin: "https://issuer.test", expiresAt: Date.now() + 60_000 },
   }] };
@@ -93,7 +93,7 @@ test("expired OAuth sign-in shows a toast after the pending panel closes", async
 
 test("OAuth badge stays neutral while status loads or fails and hides orphan actions on failure", async (t) => {
   const screen = mountScreen(t);
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   let release;
   screen.mocks.oauthRead = () => new Promise((resolve) => { release = resolve; });
   await screen.render(screen.ready("saved", { servers: [entry] }));
@@ -122,7 +122,7 @@ test("OAuth badge stays neutral while status loads or fails and hides orphan act
 test("OAuth single-server and orphan disconnect require confirmation before calling RPC", async (t) => {
   const screen = mountScreen(t);
   const { disconnectedOAuthUrls, toasts } = screen.mocks;
-  const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
+  const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   const orphanUrl = "https://orphan.test/mcp";
   screen.mocks.oauthStatus = {
     ...emptyOAuthStatus(),
@@ -202,8 +202,8 @@ test("stale OAuth disconnect confirmation invalidates when the server URL change
   const { disconnectedOAuthUrls } = screen.mocks;
   const oldUrl = "https://old.test/mcp";
   const newUrl = "https://new.test/mcp";
-  const oldEntry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: oldUrl } };
-  const newEntry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: newUrl } };
+  const oldEntry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: oldUrl } };
+  const newEntry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: newUrl } };
   let oauthReads = 0;
   screen.mocks.oauthRead = async () => { oauthReads += 1; return screen.mocks.oauthStatus; };
   screen.mocks.oauthStatus = {
