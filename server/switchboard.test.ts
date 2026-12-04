@@ -40,7 +40,8 @@ test("import and settings validation preserve alwaysLoad for each transport", ()
   assert.deepEqual(issues, []);
   assert.deepEqual(servers.map(({ config }) => config.alwaysLoad), [true, false, true]);
   assert.deepEqual(
-    switchboardSettings.schema.parse({ servers }).servers.map(({ config }) => config.alwaysLoad),
+    switchboardSettings.schema.parse({ servers: servers.map((draft) => ({ ...draft, id: draft.name })) })
+      .servers.map(({ config }) => config.alwaysLoad),
     [true, false, true],
   );
 });
@@ -147,7 +148,7 @@ test("wrapped imports validate each entry even when names match MCP config field
   });
 });
 
-const entry: ServerEntry = { name: "Example_1-a", enabled: true, config: { type: "stdio", command: "example" } };
+const entry: ServerEntry = { id: "Example_1-a", name: "Example_1-a", enabled: true, config: { type: "stdio", command: "example" } };
 
 test("provides host defaults and accepts a valid name", () => {
   assert.deepEqual(switchboardSettings.schema.parse({}), { providers: DEFAULT_PROVIDERS, servers: [] });
@@ -158,11 +159,11 @@ test("settings reject empty, reserved, invalid and duplicate server names", () =
   for (const name of ["", "paseo", "PaSeO", "with space", "with.dot", "带中文"]) {
     assert.equal(switchboardSettings.schema.safeParse({ servers: [{ ...entry, name }] }).success, false, name);
   }
-  assert.equal(switchboardSettings.schema.safeParse({ servers: [entry, { ...entry, enabled: false }] }).success, false);
+  assert.equal(switchboardSettings.schema.safeParse({ servers: [entry, { ...entry, id: "different", enabled: false }] }).success, false);
 });
 
 const request = { purpose: "interactive", provider: "codex", labels: {} } as const;
-const settings = switchboardSettings.schema.parse({ servers: [entry, { ...entry, name: "disabled", enabled: false }] });
+const settings = switchboardSettings.schema.parse({ servers: [entry, { ...entry, id: "disabled", name: "disabled", enabled: false }] });
 
 test("injects only enabled servers into a selected provider", () => {
   assert.deepEqual(selectInjection(request, settings), { [entry.name]: entry.config });

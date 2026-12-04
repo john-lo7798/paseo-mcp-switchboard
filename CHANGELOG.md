@@ -4,6 +4,20 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] - 2026-12-04
+
+### Changed
+
+- **After upgrading, restart any running agent that uses OAuth or Composio once** (new agents are unaffected); your existing sign-ins are preserved.
+- This version upgrades the settings format; **you cannot reinstall 0.5.x directly after upgrading**.
+- Local gateway passcodes for OAuth and Composio entries are now isolated per server and cannot be used to access other servers.
+- Renaming a server no longer drops its active connection.
+- The stdio connection test confirmation now shows the command and all arguments as configured (instead of hiding parts that match environment variable values), while still listing environment variable names only.
+
+### Fixed
+
+- Connection test results and error output now hide more credentials—including tokens and sign-in details in URLs, command-line flags like `--token` and `--api-key`, and secret-named environment variables or headers (including `Cookie`), even for short values—without affecting actual requests.
+
 ## [0.5.0] - 2026-12-03
 
 ### Added

@@ -33,7 +33,7 @@ For Streamable HTTP servers that support dynamic client registration (such as No
 2. Click **Sign in**, then **Authorize in browser**.
 3. On the same machine as the Paseo daemon, sign-in completes automatically. On a phone or remote browser, the callback page will not load—that is expected. Copy the full URL from your browser's address bar, open **Signing in on another device?** in Paseo, paste it, and click **Finish sign-in** within 10 minutes.
 
-Agents receive a `127.0.0.1` gateway URL and a local bearer passcode rather than your OAuth tokens; real tokens stay in the plugin process and refresh automatically. Exported OAuth entries include only the upstream URL (no tokens), so you will sign in again in the target CLI.
+Each agent receives a `127.0.0.1` gateway URL and a local passcode scoped to that agent and that OAuth server; real OAuth tokens stay in the plugin process and refresh automatically. Exported configurations leave out OAuth credentials stored by the plugin (OAuth entries export only the upstream URL, so you sign in again in the target CLI), while URLs, headers, and environment variables you entered are exported as written.
 
 ## Composio
 

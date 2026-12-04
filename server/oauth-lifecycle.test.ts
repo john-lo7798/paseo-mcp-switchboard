@@ -22,8 +22,9 @@ test("managed launch survives restart, changes are read per request, and explici
   const rotated = entries(fixture.resource).map((entry) => entry.name === "managed" ? { ...entry, name: "renamed" } : entry);
   restarted.setEntries(rotated);
   assert.equal((await restarted.rpc(oauthStatusRpc, {})).entries[0].state, "connected");
-  assert.equal((await useMcp(config)).status, 403);
+  assert.equal((await useMcp(config)).status, 200);
   restarted.setEntries([staticEntry]);
+  assert.equal((await useMcp(config)).status, 403);
   assert.equal((await restarted.rpc(oauthStatusRpc, {})).orphans.length, 1);
   restarted.setEntries(entries(fixture.resource));
   await restarted.rpc(oauthDisconnectRpc, { url: fixture.resource });
@@ -120,7 +121,7 @@ test("stop waits for in-flight exchange, disconnect, and queued credential write
   const { home, file } = await oauthHome(t);
   const store = createCredentialStore(home);
   const values = switchboardSettings.schema.parse({
-    servers: [entries(first.resource)[1], { ...entries(second.resource)[1], name: "second" }],
+    servers: [entries(first.resource)[1], { ...entries(second.resource)[1], id: "second", name: "second" }],
   });
   const auth = createOAuth(store, async () => values, async () => "http://127.0.0.1:43101");
   const connected = await auth.start("second");

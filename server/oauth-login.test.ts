@@ -10,9 +10,9 @@ import { parseOAuthCallback } from "./oauth.ts";
 import { createCredentialStore } from "./store.ts";
 import { callback, entries, localOAuth, login, managedConfig, runtime, staticEntry, useMcp } from "./fixtures/oauth-runtime.ts";
 
-test("OAuth settings keep version one, normalize HTTPS URLs, and allow loopback HTTP only", () => {
+test("OAuth settings use version two, normalize HTTPS URLs, and allow loopback HTTP only", () => {
   const schema = switchboardSettings.schema;
-  assert.equal(switchboardSettings.version, 1);
+  assert.equal(switchboardSettings.version, 2);
   const valid = schema.parse({ servers: entries("https://mcp.example.com/stream/") });
   assert.deepEqual(valid.servers[1], entries("https://mcp.example.com/stream")[1]);
   for (const host of ["localhost", "127.0.0.1"]) {
@@ -20,7 +20,7 @@ test("OAuth settings keep version one, normalize HTTPS URLs, and allow loopback 
   }
   assert.equal(schema.safeParse({ servers: entries("http://mcp.example.com/stream") }).success, false);
   assert.equal(schema.safeParse({ servers: [{ ...staticEntry, auth: "oauth" }] }).success, false);
-  assert.equal(schema.safeParse({ servers: [{ name: "legacy", enabled: true, auth: "oauth", config: {
+  assert.equal(schema.safeParse({ servers: [{ id: "legacy", name: "legacy", enabled: true, auth: "oauth", config: {
     type: "sse", url: "https://mcp.example.com/stream",
   } }] }).success, false);
 });

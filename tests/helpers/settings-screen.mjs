@@ -118,6 +118,7 @@ mock.module("@getpaseo/plugin/client", { namedExports: {
   useTranslation: () => ({
     t: (key, params) => key === "oauthAuthority" ? `${key} ${params.authorization ?? params.issuer} ${params.resource}`
       : key === "composioConnectedAccountMany" ? `${key} ${params.total}`
+      : key === "probeEnvKeys" ? `${key} ${params.total} ${params.names}`
       : params?.sources ? `${key} ${params.sources}` : key,
   }),
 } });

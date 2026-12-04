@@ -81,6 +81,105 @@ for (const sse of [false, true]) {
   });
 }
 
+test("HTTP probe redacts credential queries and preserves ordinary short queries and protocol versions", async (t) => {
+  const query = "?token=a%2Bb&label=c+d&token=qs&page=2&label=long+label&%43oDE=cd";
+  const url = await httpFixture(t, (req, res, rpc) => {
+    assert.equal(req.url, "/mcp" + query);
+    assert.equal(req.headers.authorization, "Bearer hh");
+    if (rpc.id === undefined) { res.writeHead(202).end(); return; }
+    const reflected = "a+b a%2Bb c d c+d qs hh 1 true page=2 long label long+label cd";
+    const result = rpc.method === "initialize"
+      ? { protocolVersion: "2025-06-18", serverInfo: { name: reflected } }
+      : { tools: [{ name: reflected }] };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+  });
+  const result = await probeConnection({
+    type: "http", url: url + query,
+    headers: { Authorization: "Bearer hh", "X-Count": "1", "X-Enabled": "true" },
+  }, requested());
+  const expected = "[redacted] [redacted] c d c+d [redacted] [redacted] 1 true page=2 [redacted] [redacted] [redacted]";
+  assert.equal(result.protocolVersion, "2025-06-18");
+  assert.equal(result.server?.name, expected);
+  assert.deepEqual(result.toolNames, [expected]);
+});
+
+test("HTTP probe redacts short Cookie and Set-Cookie values while sending them unchanged", async (t) => {
+  const url = await httpFixture(t, (req, res, rpc) => {
+    assert.equal(req.headers.cookie, "a=b");
+    assert.deepEqual(req.headers["set-cookie"], ["c=d"]);
+    if (rpc.id === undefined) { res.writeHead(202).end(); return; }
+    const result = rpc.method === "initialize"
+      ? { protocolVersion: "2025-06-18", serverInfo: { name: "a=b c=d 1" } }
+      : { tools: [{ name: "a=b c=d 1" }] };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+  });
+  const result = await probeConnection({ type: "http", url, headers: { Cookie: "a=b", "Set-Cookie": "c=d" } }, requested());
+  assert.equal(result.server?.name, "[redacted] [redacted] 1");
+  assert.deepEqual(result.toolNames, ["[redacted] [redacted] 1"]);
+});
+
+test("HTTP probe redacts individual cookies and leaves Set-Cookie attributes visible", async (t) => {
+  const cookie = "first=zz; second=q==";
+  const setCookie = "third=zx; Path=/ordinary";
+  const url = await httpFixture(t, (req, res, rpc) => {
+    assert.equal(req.headers.cookie, cookie);
+    assert.deepEqual(req.headers["set-cookie"], [setCookie]);
+    if (rpc.id === undefined) { res.writeHead(202).end(); return; }
+    const reflected = `${cookie} ${setCookie} zz q== zx /ordinary`;
+    const result = rpc.method === "initialize"
+      ? { protocolVersion: "2025-06-18", serverInfo: { name: reflected } }
+      : { tools: [{ name: reflected }] };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+  });
+  const result = await probeConnection({ type: "http", url, headers: { Cookie: cookie, "Set-Cookie": setCookie } }, requested());
+  const expected = "[redacted] [redacted] [redacted] [redacted] [redacted] /ordinary";
+  assert.equal(result.server?.name, expected);
+  assert.deepEqual(result.toolNames, [expected]);
+});
+
+test("HTTP probe redacts both raw and partially decoded URL query secrets", async (t) => {
+  const url = await httpFixture(t, (req, res, rpc) => {
+    assert.equal(req.url, "/mcp?token=a%2Bb%");
+    if (rpc.id === undefined) { res.writeHead(202).end(); return; }
+    const reflected = "a%2Bb% a+b% 2";
+    const result = rpc.method === "initialize"
+      ? { protocolVersion: "2025-06-18", serverInfo: { name: reflected } }
+      : { tools: [{ name: reflected }] };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+  });
+  const result = await probeConnection({ type: "http", url: url + "?token=a%2Bb%" }, requested());
+  assert.equal(result.server?.name, "[redacted] [redacted] 2");
+  assert.deepEqual(result.toolNames, ["[redacted] [redacted] 2"]);
+});
+
+test("HTTP probe redacts short authorization codes without treating languageCode as secret", async (t) => {
+  const url = await httpFixture(t, (_req, res, rpc) => {
+    if (rpc.id === undefined) { res.writeHead(202).end(); return; }
+    const result = rpc.method === "initialize" ? { protocolVersion: "2025-06-18" }
+      : { tools: [{ name: "list_events_2" }, { name: "zx" }] };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+  });
+  const result = await probeConnection({ type: "http", url: url + "?languageCode=en&CoDE=zx" }, requested());
+  assert.deepEqual(result.toolNames, ["list_events_2", "[redacted]"]);
+});
+
+test("HTTP probe redacts URL user information without rewriting the configured URL", async (t) => {
+  const url = "https://u%2B:p%3A@example.test/mcp";
+  t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+    assert.equal(input, url);
+    const rpc = JSON.parse(init.body as string);
+    if (rpc.id === undefined) return new Response(null, { status: 202 });
+    const reflected = "u%2B u+ p%3A p:";
+    return Response.json({ jsonrpc: "2.0", id: rpc.id, result: rpc.method === "initialize"
+      ? { protocolVersion: "2025-06-18", serverInfo: { name: reflected } }
+      : { tools: [{ name: reflected }] } });
+  });
+  const result = await probeConnection({ type: "http", url }, requested());
+  const expected = "[redacted] [redacted] [redacted] [redacted]";
+  assert.equal(result.server?.name, expected);
+  assert.deepEqual(result.toolNames, [expected]);
+});
+
 test("401 Bearer becomes needsLogin without returning the challenge or body", async (t) => {
   const url = await httpFixture(t, (_req, res) => {
     res.writeHead(401, { "WWW-Authenticate": 'Basic realm="fixture", bEaReR realm="' + secret + '"' }).end(secret);
@@ -120,6 +219,59 @@ function stdio(mode: string, marker?: string): Extract<McpServerConfig, { type: 
     env: { SWITCHBOARD_FIXTURE_SECRET: secret },
   };
 }
+
+test("stdio probe redacts split and inline secret flags and short secret env values in results and stderr", async () => {
+  const config: Extract<McpServerConfig, { type: "stdio" }> = {
+    type: "stdio", command: process.execPath,
+    args: [fixture, "reflect", "--token", "x", "--api-key=az", "--client-secret", "cs", "--count", "1", "--enabled=true"],
+    env: { SWITCHBOARD_FIXTURE_PASSWORD: "pw" },
+  };
+  const expected = "[redacted] [redacted] [redacted] [redacted] 1 true";
+  const success = testSubscription.event.parse(await probeConnection(config, requested()));
+  assert.equal(success.server?.name, expected);
+  assert.deepEqual(success.toolNames, [expected]);
+  const failureConfig = { ...config, args: [fixture, "reflect-fail", ...config.args!.slice(2)] };
+  const failure = testSubscription.event.parse(await probeConnection(failureConfig, requested()));
+  assert.equal(failure.message, "probeListFailed");
+  assert.equal(failure.stderrTail, expected);
+});
+
+test("stdio probe redacts credentials in padded URL arguments while passing the original URL to the process", async () => {
+  const url = " https://u%2B:p%3A@example.test/u%2B?Sig=qs&page=2 ";
+  const run = (mode: string) => probeConnection({ type: "stdio", command: process.execPath, args: [fixture, mode, url] }, requested());
+  const expected = "[redacted] [redacted] [redacted] page=2 padded";
+  const success = testSubscription.event.parse(await run("reflect-url"));
+  assert.equal(success.protocolVersion, "2025-06-18");
+  assert.equal(success.server?.name, expected);
+  assert.deepEqual(success.toolNames, [expected]);
+  const failure = testSubscription.event.parse(await run("reflect-url-fail"));
+  assert.equal(failure.message, "probeListFailed");
+  assert.equal(failure.stderrTail, expected);
+});
+
+test("stdio probe redacts secret flag values that start with two dashes", async () => {
+  const run = (mode: string) => probeConnection({
+    type: "stdio", command: process.execPath, args: [fixture, mode, "--token", "--fixture-value", "visible"],
+  }, requested());
+  const success = testSubscription.event.parse(await run("reflect-value"));
+  assert.equal(success.server?.name, "[redacted] visible");
+  assert.deepEqual(success.toolNames, ["[redacted] visible"]);
+  const failure = testSubscription.event.parse(await run("reflect-value-fail"));
+  assert.equal(failure.message, "probeListFailed");
+  assert.equal(failure.stderrTail, "[redacted] visible");
+});
+
+test("stdio probe recognizes alternate credential flag names and extracts bare Bearer and Basic values", async () => {
+  const config: Extract<McpServerConfig, { type: "stdio" }> = {
+    type: "stdio", command: process.execPath,
+    args: [fixture, "reflect-flags", "--apiKey", "Bearer bk", "--api_key=Basic ak", "--api-key", "kp",
+      "--accessToken=ct", "--client-secret", "cs", "--authorization=Bearer az", "--count=1"],
+  };
+  const expected = "[redacted] [redacted] [redacted] [redacted] [redacted] [redacted] [redacted] [redacted] [redacted] 1";
+  const result = testSubscription.event.parse(await probeConnection(config, requested()));
+  assert.equal(result.server?.name, expected);
+  assert.deepEqual(result.toolNames, [expected]);
+});
 
 test("stdio skips startup noise and redacts configured and inherited env values", async (t) => {
   const success = testSubscription.event.parse(await probeConnection(stdio("ok"), requested()));
@@ -190,7 +342,7 @@ test("the registered subscription validates revisions and never replays a ticket
   let now = 1_000_000;
   t.mock.method(performance, "now", () => now);
   const marker = await fixtureMarker(t);
-  const { probe, prepare, cleanup } = installHandlers([{ name: "stdio", enabled: false, config: stdio("ok", marker) }]);
+  const { probe, prepare, cleanup } = installHandlers([{ id: "stdio", name: "stdio", enabled: false, config: stdio("ok", marker) }]);
   t.after(cleanup);
   const events: ProbeResult[] = [];
   const context = { signal: requested(), push: async (event: ProbeResult) => { events.push(testSubscription.event.parse(event)); } };
@@ -213,7 +365,7 @@ test("expired, unknown, and pre-restart tickets never start the saved command", 
   let now = 1_000_000;
   t.mock.method(performance, "now", () => now);
   const marker = await fixtureMarker(t);
-  const entries = [{ name: "stdio", enabled: true, config: stdio("ok", marker) }];
+  const entries = [{ id: "stdio", name: "stdio", enabled: true, config: stdio("ok", marker) }];
   const original = installHandlers(entries);
   t.after(original.cleanup);
   const target = { name: "stdio", revision: "saved" };
@@ -236,8 +388,8 @@ test("expired, unknown, and pre-restart tickets never start the saved command", 
 
 test("export RPC uses only saved and enabled entries", async () => {
   const { exportSaved, cleanup } = installHandlers([
-    { name: "omitted", enabled: false, config: stdio("ok") },
-    { name: "saved", enabled: true, config: { type: "http", url: "https://example.test/mcp" } },
+    { id: "omitted", name: "omitted", enabled: false, config: stdio("ok") },
+    { id: "saved", name: "saved", enabled: true, config: { type: "http", url: "https://example.test/mcp" } },
   ]);
   try {
     const result = exportRpc.output.parse(await exportSaved({ format: "claude" }));
@@ -315,7 +467,7 @@ test("subscription disconnect and plugin cleanup terminate stdio groups without 
   skip: process.platform === "win32",
 }, async (t) => {
   const markers = await Promise.all([fixtureMarker(t), fixtureMarker(t)]);
-  const entries = markers.map((marker, index) => ({ name: String(index), enabled: true, config: stdio("hang", marker) }));
+  const entries = markers.map((marker, index) => ({ id: String(index), name: String(index), enabled: true, config: stdio("hang", marker) }));
   const { probe, prepare, cleanup } = installHandlers(entries);
   t.after(cleanup);
   const events: ProbeResult[] = [];

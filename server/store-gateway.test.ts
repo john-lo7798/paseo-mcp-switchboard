@@ -79,7 +79,9 @@ test("guards Host, Origin, bearer and method without challenging agy metadata pr
   t.after(gateway.close);
   const origin = await gateway.ensureListening();
   const url = origin + "/mcp/test/probe";
-  const valid = "Bearer " + createHmac("sha256", Buffer.from(store.data!.secret, "hex")).update("probe").digest("hex");
+  const key = Buffer.from(store.data!.secret, "hex");
+  const valid = "Bearer " + createHmac("sha256", key).update(JSON.stringify(["mcp", "test", "probe"])).digest("hex");
+  const legacy = "Bearer " + createHmac("sha256", key).update("probe").digest("hex");
   const wrongHost = await new Promise<number | undefined>((resolve, reject) => {
     const outgoing = request(url, { headers: { Host: "wrong.test" } }, (response) => {
       response.resume();
@@ -91,6 +93,7 @@ test("guards Host, Origin, bearer and method without challenging agy metadata pr
   assert.equal((await fetch(url, { headers: { Origin: "https://other.test" } })).status, 403);
   assert.equal((await fetch(url)).status, 401);
   assert.equal((await fetch(url, { headers: { Authorization: "Bearer " + "a".repeat(64) } })).status, 401);
+  assert.equal((await fetch(url, { headers: { Authorization: legacy } })).status, 401);
   assert.equal((await fetch(url, { method: "PUT", headers: { Authorization: valid } })).status, 405);
   for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
     const response = await fetch(origin + path);

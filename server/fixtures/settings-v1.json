@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "values": {
+    "servers": [
+      { "name": "Local_1", "enabled": false, "config": { "type": "stdio", "command": "fixture-command" } },
+      { "name": "Remote-2", "enabled": true, "config": { "type": "http", "url": "https://static.example.test/mcp" } },
+      { "name": "Managed", "enabled": true, "auth": "oauth", "config": { "type": "http", "url": "https://managed.example.test/mcp" } }
+    ],
+    "providers": ["codex"],
+    "composio": { "name": "tool-router", "enabled": true }
+  }
+}

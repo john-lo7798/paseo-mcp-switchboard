@@ -33,7 +33,7 @@ function registerHook(read: SettingsRead) {
 test("the registered hook reads current settings on every open and merges its own servers", async () => {
   const config = { type: "stdio", command: "example" } as const;
   let values = switchboardSettings.schema.parse({
-    servers: [{ name: "example", enabled: true, config }],
+    servers: [{ id: "example", name: "example", enabled: true, config }],
   });
   const open = registerHook(async () => ({ status: "ready", revision: "revision", values }));
   assert.deepEqual(await open({ request }), {

@@ -18,8 +18,10 @@ const hopHeaders = new Set([
   "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "content-length",
 ]);
 
-function mac(secret: string, agentId: string) {
-  return createHmac("sha256", Buffer.from(secret, "hex")).update(agentId).digest("hex");
+type GatewayBinding = [kind: "mcp", serverId: string, agentId: string] | [kind: "composio", agentId: string];
+
+function mac(secret: string, binding: GatewayBinding) {
+  return createHmac("sha256", Buffer.from(secret, "hex")).update(JSON.stringify(binding)).digest("hex");
 }
 
 async function bodyWithinLimit(request: IncomingMessage): Promise<Buffer | undefined> {
@@ -166,11 +168,12 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
       response.writeHead(404).end();
       return;
     }
-    const name = route?.[1];
+    const serverId = route?.[1];
     const agentId = decodeURIComponent(route ? route[2] : router![1]);
     const bearer = /^Bearer ([\da-f]{64})$/i.exec(request.headers.authorization ?? "")?.[1];
     const secret = store.data?.secret;
-    if (!secret || !bearer || !timingSafeEqual(Buffer.from(bearer, "hex"), Buffer.from(mac(secret, agentId), "hex"))) {
+    const binding: GatewayBinding = serverId ? ["mcp", serverId, agentId] : ["composio", agentId];
+    if (!secret || !bearer || !timingSafeEqual(Buffer.from(bearer, "hex"), Buffer.from(mac(secret, binding), "hex"))) {
       response.writeHead(401).end();
       return;
     }
@@ -188,7 +191,7 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
     try {
       const values = await readSettings();
       if (abort.signal.aborted) return;
-      const entry = values?.servers.find((candidate) => candidate.name === name);
+      const entry = values?.servers.find((candidate) => candidate.id === serverId);
       const resource = router && values?.composio?.enabled ? "composio"
         : entry?.enabled && isOAuthEntry(entry) ? oauthResourceKey(entry.config.url) : undefined;
       if (!resource || (!router && !isOAuthEndpoint(resource))) return loginRequired(response, Buffer.alloc(0));
@@ -328,8 +331,8 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
       const secret = store.data?.secret;
       if (!origin || !secret || !oauth.canRoute(oauthResourceKey(entry.config.url))) return;
       return {
-        type: "http", url: origin + "/mcp/" + entry.name + "/" + encodeURIComponent(agentId),
-        headers: { Authorization: "Bearer " + mac(secret, agentId) },
+        type: "http", url: origin + "/mcp/" + entry.id + "/" + encodeURIComponent(agentId),
+        headers: { Authorization: "Bearer " + mac(secret, ["mcp", entry.id, agentId]) },
         ...(entry.config.alwaysLoad !== undefined && { alwaysLoad: entry.config.alwaysLoad }),
       };
     },
@@ -338,7 +341,7 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
       if (!origin || !secret || !composio?.canRoute()) return;
       return {
         type: "http", url: origin + "/composio/" + encodeURIComponent(agentId),
-        headers: { Authorization: "Bearer " + mac(secret, agentId) },
+        headers: { Authorization: "Bearer " + mac(secret, ["composio", agentId]) },
       };
     },
     close() {

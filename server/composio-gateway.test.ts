@@ -165,7 +165,7 @@ test("Composio keeps managed names unique, skips export, and coexists with an OA
   assert.equal(switchboardSettings.schema.safeParse({
     ...initial, servers: [{ ...staticEntry, name: initial.composio.name }],
   }).success, false);
-  const oauthEntry = { name: "test11", enabled: true, auth: "oauth" as const, config: { type: "http" as const, url: oauth.resource } };
+  const oauthEntry = { id: "test11", name: "test11", enabled: true, auth: "oauth" as const, config: { type: "http" as const, url: oauth.resource } };
   app.setValues({ composio: { name: "router", enabled: true }, servers: [staticEntry, oauthEntry] });
   await app.rpc(composioKeyRpc, { apiKey: fixture.secrets.project });
   const pending = await app.rpc(oauthStartRpc, { name: "test11" });
@@ -181,4 +181,39 @@ test("Composio keeps managed names unique, skips export, and coexists with an OA
   assert.ok(!exported.text.includes(fixture.secrets.project));
   await app.rpc(composioLogoutRpc, {});
   assert.deepEqual(Object.keys((await app.open())!.mcpServers).sort(), ["static", "test11"]);
+});
+
+test("gateway passcodes are bound to a server, an agent, and the route type", async (t) => {
+  const fixture = composioFixture(t);
+  const oauth = await oauthFixture(t);
+  const { home } = await oauthHome(t);
+  const app = runtime(t, home);
+  const entry = { id: "managed-a", name: "oauth-a", enabled: true, auth: "oauth" as const,
+    config: { type: "http" as const, url: oauth.resource } };
+  app.setValues({ ...initial, servers: [entry, { ...entry, id: "managed-b", name: "oauth-b" }] });
+  await app.rpc(composioKeyRpc, { apiKey: fixture.secrets.project });
+  const pending = await app.rpc(oauthStartRpc, { name: entry.name });
+  const redirect = new URL(pending.url);
+  const callback = new URL(redirect.searchParams.get("redirect_uri")!);
+  for (const [key, value] of [["state", redirect.searchParams.get("state")!], ["code", oauth.secrets.code], ["iss", oauth.issuer]]) {
+    callback.searchParams.set(key, value);
+  }
+  assert.deepEqual(await app.rpc(oauthFinishRpc, { callbackUrl: callback.href }), { ok: true });
+  const first = await gateway(app, entry.name);
+  const second = await gateway(app, "oauth-b");
+  const composio = await gateway(app);
+  const otherAgent = (await app.open({ agentId: "other/agent" }))!.mcpServers[entry.name];
+  assert.equal(otherAgent.type, "http");
+  const authorization = (config: typeof first) => ({ Authorization: config.headers!.Authorization });
+  for (const config of [first, second, composio, otherAgent]) {
+    assert.equal((await send(config)).status, 200);
+  }
+  for (const [target, source] of [
+    [second, first], [first, second], [composio, first], [first, composio], [otherAgent, first], [first, otherAgent],
+  ]) {
+    const rejected = await send(target, authorization(source));
+    assert.equal(rejected.status, 401);
+    assert.equal(rejected.headers.has("www-authenticate"), false);
+    assert.equal(await rejected.text(), "");
+  }
 });
