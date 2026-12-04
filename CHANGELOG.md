@@ -4,7 +4,25 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.4.0] - Unreleased
+## [0.5.0] - 2026-12-03
+
+### Added
+
+- Provider summary bar above the server list showing which providers receive enabled servers, with a **Manage providers** dialog to toggle or add them directly and a warning at the top of the list when none are selected.
+- Confirmation toast notifications after **Disconnect** and **Clear all credentials** succeed.
+
+### Changed
+
+- Moved Provider settings (including adding and removing custom providers) from the bottom of the page into the **Manage providers** dialog above the server list.
+- Redesigned server cards with an initial avatar (or terminal icon for stdio), transport label, single-line URL or command, status row (auth state and latest connection test result with tool count and latency), and a compact action bar with **Delete** and OAuth **Disconnect** moved into the `…` menu (still requiring confirmation).
+- Updated the Composio notice in the server list to clarify that it injects into the same selected providers as other servers, and warns when no providers are selected.
+- Server URLs in the **OAuth credentials** list no longer show query parameters or fragments after `?` or `#`.
+
+### Fixed
+
+- Fixed the stdio connection test confirmation dialog so its action buttons are no longer pushed off-screen on short phone viewports.
+
+## [0.4.0] - 2026-12-02
 
 ### Added
 

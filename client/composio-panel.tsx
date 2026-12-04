@@ -1,12 +1,12 @@
 import { openExternalUrl, useRpc, useTranslation } from "@getpaseo/plugin/client";
-import { Modal, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { composioKeyRpc, composioLogoutRpc, composioStartRpc, composioStatusRpc } from "../shared/composio-contracts.ts";
 import { DEFAULT_COMPOSIO_NAME, serverName, type ComposioSettings } from "../shared/switchboard.ts";
 import { ComposioCatalog } from "./composio-catalog";
-import { ActionButton, Callout, Field, StatusBadge, type Theme } from "./controls";
+import { ActionButton, Callout, ConfirmModal, Field, StatusBadge, type Theme } from "./controls";
 import { messages } from "./messages";
 import { ProbeControl } from "./probe-control";
 
@@ -243,39 +243,23 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
         ) : null}
 
         {confirmLogout && state?.mode ? (
-          <Modal title={t("composioLogout")} open onOpenChange={(open) => { if (!open && !busy) setConfirmLogout(false); }}>
-            <Modal.Content>
-              <Callout theme={theme} tone="warning">
-                <Text style={{ color: colors.foreground }}>
-                  {t(state.mode === "user" ? "composioLogoutUserWarning" : "composioLogoutProjectWarning")}
-                </Text>
-              </Callout>
-              <View
-                style={{
-                  ...row,
-                  borderTopWidth: 1,
-                  borderTopColor: colors.border,
-                  paddingTop: 12,
-                }}
-              >
-                <ActionButton
-                  theme={theme}
-                  label={t("composioLogout")}
-                  accessibilityLabel={t("composioLogoutConfirm")}
-                  tone="danger"
-                  disabled={busy}
-                  onPress={() => {
-                    setConfirmLogout(false);
-                    run(async () => {
-                      const result = await logout({});
-                      toast.show(t(result.revocationRequested ? "composioRevocationRequested" : "composioLoggedOut"), { variant: "success" });
-                    });
-                  }}
-                />
-                <ActionButton theme={theme} label={t("cancel")} disabled={busy} onPress={() => setConfirmLogout(false)} />
-              </View>
-            </Modal.Content>
-          </Modal>
+          <ConfirmModal
+            theme={theme}
+            title={t("composioLogout")}
+            body={t(state.mode === "user" ? "composioLogoutUserWarning" : "composioLogoutProjectWarning")}
+            confirmLabel={t("composioLogout")}
+            confirmAccessibilityLabel={t("composioLogoutConfirm")}
+            cancelLabel={t("cancel")}
+            busy={busy}
+            onCancel={() => setConfirmLogout(false)}
+            onConfirm={() => {
+              setConfirmLogout(false);
+              run(async () => {
+                const result = await logout({});
+                toast.show(t(result.revocationRequested ? "composioRevocationRequested" : "composioLoggedOut"), { variant: "success" });
+              });
+            }}
+          />
         ) : null}
       </View>
     </SettingsSection>

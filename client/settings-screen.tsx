@@ -6,10 +6,10 @@ import {
   useSettings,
   useTranslation,
 } from "@getpaseo/plugin/client";
-import { Modal, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import { oauthResourceKey, oauthStatusRpc } from "../shared/oauth-contracts.ts";
 import {
   DEFAULT_PROVIDERS,
@@ -20,13 +20,13 @@ import {
   switchboardSettings,
   type SwitchboardValues,
 } from "../shared/switchboard.ts";
-import { ActionButton, Callout, Field } from "./controls";
 import { ComposioPanel } from "./composio-panel";
+import { ActionButton, Callout, ConfirmModal, Field, GRID_GAP, gridCardWidth } from "./controls";
 import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 import { messages } from "./messages";
-import { CredentialActions, OAuthActions, OAuthBadge } from "./oauth-panel";
-import { ProbeControl } from "./probe-control";
+import { CredentialActions } from "./oauth-panel";
+import { ServerCard } from "./server-card";
 import { ServerEditor } from "./server-editor";
 
 type SettingsSchema = typeof switchboardSettings.schema;
@@ -41,20 +41,6 @@ function entrySnapshot(entry: ServerEntry) {
   return JSON.stringify(entry, (_key, value: unknown) => isRecord(value)
     ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
     : value);
-}
-
-const GRID_GAP = 12;
-
-function gridColumns(width: number) {
-  if (width >= 1200) return 3;
-  if (width >= 720) return 2;
-  return 1;
-}
-
-function serverSummary({ config }: ServerEntry) {
-  if (config.type === "stdio") return `stdio · ${config.command}`;
-  const url = config.url.replace(/[?#].*$/, "").replace(/(\/\/)[^/@]+@/, "$1");
-  return `${config.type.toUpperCase()} · ${url}`;
 }
 
 export function SwitchboardScreen(props: PluginSurfaceProps) {
@@ -74,8 +60,10 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const [failedRevision, setFailedRevision] = useState<Snapshot["revision"] | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [providersOpen, setProvidersOpen] = useState(false);
   const [providerId, setProviderId] = useState("");
   const [listWidth, setListWidth] = useState(0);
+  const { height: windowHeight } = useWindowDimensions();
   const ready = settings.status === "ready";
   const base = ready ? settings : dialog?.base;
   const { colors } = theme;
@@ -118,10 +106,12 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const baseValues = base.values;
   const values = pendingValues ?? baseValues;
   const { servers, providers } = values;
+  const noProviders = providers.length === 0;
   const staticNames = new Set(baseValues.servers.map(({ name }) => name));
   const serverNames = baseValues.composio ? new Set([...staticNames, baseValues.composio.name]) : staticNames;
   const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
   const providerOptions = new Set([...known, ...providers]);
+  const activeProviders = Array.from(providerOptions).filter((provider) => providers.includes(provider));
   const nativeCheck = checkNative.data;
   const showSaveError = ready && (Boolean(settings.saveError) || failedRevision === settings.revision);
 
@@ -172,8 +162,10 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   }
 
   const requestedProvider = providerId.trim();
-  const columns = gridColumns(listWidth);
-  const cardWidth = columns === 1 ? ("100%" as const) : Math.floor((listWidth - GRID_GAP * (columns - 1)) / columns);
+  const providersScrollMaxHeight = layout.compact
+    ? Math.min(360, Math.max(180, Math.floor(windowHeight * 0.55)))
+    : Math.min(520, Math.max(240, Math.floor(windowHeight * 0.6)));
+  const cardWidth = gridCardWidth(listWidth);
   const rowActions = {
     flexDirection: "row" as const,
     flexWrap: "wrap" as const,
@@ -189,6 +181,105 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         </Callout>
       ) : null}
       <SettingsSection title={t("servers")}>
+        {noProviders ? (
+          <View testID="provider-summary-warning">
+            <Callout theme={theme} tone="warning" alert>
+              <View
+                style={{
+                  flexDirection: layout.compact ? "column" : "row",
+                  alignItems: layout.compact ? "flex-start" : "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 }}>
+                  <Icon name="TriangleAlert" size={15} color={colors.statusWarning} />
+                  <Text style={{ color: colors.statusWarning, fontWeight: "600", flexShrink: 1 }}>
+                    {t("noProvidersWarning")}
+                  </Text>
+                </View>
+                <ActionButton
+                  theme={theme}
+                  size="compact"
+                  label={t("manageProviders")}
+                  disabled={busy}
+                  onPress={() => setProvidersOpen(true)}
+                />
+              </View>
+            </Callout>
+          </View>
+        ) : (
+          <View
+            testID="provider-summary"
+            style={{
+              backgroundColor: colors.surface1,
+              borderColor: colors.border,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              flexDirection: "column",
+              gap: 10,
+              width: "100%",
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+                <Icon name="Layers" size={14} color={colors.foregroundMuted} />
+                <Text style={{ color: colors.foregroundMuted, fontSize: 13, flexShrink: 1 }}>
+                  {t(activeProviders.length === 1 ? "providerSummaryOne" : "providerSummaryMany", { total: activeProviders.length })}
+                </Text>
+              </View>
+              {!layout.compact ? (
+                <ActionButton
+                  theme={theme}
+                  size="compact"
+                  label={t("manageProviders")}
+                  disabled={busy}
+                  onPress={() => setProvidersOpen(true)}
+                />
+              ) : null}
+            </View>
+            <View testID="provider-summary-chips" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, width: "100%" }}>
+              {activeProviders.map((provider) => (
+                <View
+                  key={provider}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                    maxWidth: "100%",
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 6,
+                    backgroundColor: colors.surface2,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                  }}
+                >
+                  <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.statusSuccess, flexShrink: 0 }} />
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    style={{ color: colors.foreground, fontSize: 12, fontFamily: "monospace", flexShrink: 1 }}
+                  >
+                    {provider}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            {layout.compact ? (
+              <ActionButton
+                theme={theme}
+                size="compact"
+                label={t("manageProviders")}
+                disabled={busy}
+                onPress={() => setProvidersOpen(true)}
+              />
+            ) : null}
+          </View>
+        )}
+
         {servers.length ? (
           <View
             testID="server-grid"
@@ -209,71 +300,41 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
                 ? oauthStatus.entries.find((item) => item.name === entry.name && item.url === oauthResourceKey(entry.config.url))
                 : undefined;
               return (
-                <View key={entry.name} testID="server-card" style={{ width: cardWidth, minWidth: 0 }}>
-                  <SettingsCard>
-                    <SettingsSwitch
-                      label={entry.name}
-                      value={entry.enabled}
-                      disabled={busy}
-                      onValueChange={(enabled) => {
-                        void commit({
-                          ...baseValues,
-                          servers: baseValues.servers.map((server) => server.name === entry.name ? { ...server, enabled } : server),
-                        }, { optimistic: true, toastOnError: true });
-                      }}
-                    />
-                    <View style={{ paddingHorizontal: 16, paddingBottom: 10, gap: 8 }}>
-                      <Text
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
-                        style={{ color: colors.foregroundMuted, fontSize: 13 }}
-                      >
-                        {serverSummary(entry)}
-                      </Text>
-                      <OAuthBadge theme={theme} managed={managed} status={oauthEntry} loading={ready && (oauth.isPending || oauth.isFetching)} />
-                      {oauthEntry ? (
-                        <OAuthActions key={oauthEntry.pending?.expiresAt ?? oauthEntry.url} theme={theme} status={oauthEntry}
-                          disabled={busy || oauthStatus?.store === "corrupt"}
-                          refresh={refreshOAuth} />
-                      ) : null}
-                    </View>
-                    <ProbeControl
-                      entry={entry}
-                      revision={ready ? settings.revision : undefined}
-                      busy={busy}
-                      hostLabel={host.label}
-                      compact={layout.compact}
-                      theme={theme}
-                      actions={(
-                        <>
-                          <ActionButton
-                            theme={theme}
-                            label={t("edit")}
-                            accessibilityLabel={t("editNamed", { name: entry.name })}
-                            disabled={busy}
-                            onPress={() => setDialog({ kind: "edit", base, entry })}
-                          />
-                          <ActionButton
-                            theme={theme}
-                            label={t("remove")}
-                            accessibilityLabel={t("removeNamed", { name: entry.name })}
-                            disabled={busy}
-                            onPress={() => setDialog({ kind: "delete", base, entry })}
-                            tone="danger"
-                          />
-                        </>
-                      )}
-                    />
-                  </SettingsCard>
-                </View>
+                <ServerCard
+                  key={entry.name}
+                  theme={theme}
+                  entry={entry}
+                  width={cardWidth}
+                  revision={ready ? settings.revision : undefined}
+                  busy={busy}
+                  hostLabel={host.label}
+                  compact={layout.compact}
+                  oauthEntry={oauthEntry}
+                  oauthLoading={ready && (oauth.isPending || oauth.isFetching)}
+                  oauthDisabled={busy || oauthStatus?.store === "corrupt"}
+                  refreshOAuth={refreshOAuth}
+                  onToggle={(enabled) => {
+                    void commit({
+                      ...baseValues,
+                      servers: baseValues.servers.map((server) => server.name === entry.name ? { ...server, enabled } : server),
+                    }, { optimistic: true, toastOnError: true });
+                  }}
+                  onEdit={() => setDialog({ kind: "edit", base, entry })}
+                  onDelete={() => setDialog({ kind: "delete", base, entry })}
+                />
               );
             })}
           </View>
         ) : <Text style={{ color: colors.foregroundMuted }}>{t("empty")}</Text>}
         {values.composio ? (
-          <Callout theme={theme} tone="neutral">
-            <Text style={{ color: colors.foregroundMuted }}>
-              {t(values.composio.enabled ? "composioManagedEnabled" : "composioManagedDisabled", { name: values.composio.name })}
+          <Callout theme={theme} tone={values.composio.enabled && noProviders ? "warning" : "neutral"}>
+            <Text style={{ color: values.composio.enabled && noProviders ? colors.statusWarning : colors.foregroundMuted }}>
+              {t(
+                !values.composio.enabled ? "composioManagedDisabled"
+                  : noProviders ? "composioManagedNoProviders"
+                  : "composioManagedEnabled",
+                { name: values.composio.name },
+              )}
             </Text>
           </Callout>
         ) : null}
@@ -315,45 +376,78 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
       ) : null}
       {ready && oauthUnavailable ? <Text style={{ color: colors.statusWarning }}>{t("oauthStatusUnavailable")}</Text> : null}
 
-      <SettingsSection title={t("providers")}>
-        <Text style={{ color: colors.foregroundMuted }}>{t("providerHint")}</Text>
-        <SettingsCard>
-          {Array.from(providerOptions, (provider) => (
-            <View key={provider}>
-              <SettingsSwitch
-                label={provider}
-                value={providers.includes(provider)}
-                disabled={busy}
-                onValueChange={(enabled) => { void updateProviders(provider, enabled); }}
-              />
-              {!known.has(provider) ? (
-                <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-                  <ActionButton
-                    theme={theme}
-                    label={t("removeProvider")}
-                    accessibilityLabel={t("removeNamed", { name: provider })}
-                    disabled={busy}
-                    onPress={() => { void updateProviders(provider, false); }}
-                  />
-                </View>
+      {providersOpen && ready ? (
+        <Modal
+          title={t("providers")}
+          open
+          onOpenChange={(open) => { if (!open && !busy) setProvidersOpen(false); }}
+        >
+          <Modal.Content scrollable={false} style={{ flexShrink: 1, minHeight: 0 }}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: providersScrollMaxHeight, flexShrink: 1, flexGrow: 0, minHeight: 0 }}
+              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
+            >
+              {noProviders ? (
+                <Callout theme={theme} tone="warning" alert>
+                  <Text style={{ color: colors.statusWarning, fontWeight: "600" }}>{t("noProvidersWarning")}</Text>
+                </Callout>
               ) : null}
+              <Text style={{ color: colors.foregroundMuted }}>{t("providerHint")}</Text>
+              <SettingsCard>
+                {Array.from(providerOptions, (provider) => (
+                  <View key={provider}>
+                    <SettingsSwitch
+                      label={provider}
+                      value={providers.includes(provider)}
+                      disabled={busy}
+                      onValueChange={(enabled) => { void updateProviders(provider, enabled); }}
+                    />
+                    {!known.has(provider) ? (
+                      <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
+                        <ActionButton
+                          theme={theme}
+                          label={t("removeProvider")}
+                          accessibilityLabel={t("removeNamed", { name: provider })}
+                          disabled={busy}
+                          onPress={() => { void updateProviders(provider, false); }}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                ))}
+              </SettingsCard>
+              <View style={{ gap: 8 }}>
+                <Field theme={theme} label={t("providerId")} value={providerId} onChangeText={setProviderId} disabled={busy} />
+                <ActionButton
+                  theme={theme}
+                  label={t("addProvider")}
+                  disabled={busy || !requestedProvider || providers.includes(requestedProvider)}
+                  onPress={() => {
+                    void updateProviders(requestedProvider, true).then((ok) => {
+                      if (ok) setProviderId("");
+                    });
+                  }}
+                />
+              </View>
+            </ScrollView>
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 8,
+                flexShrink: 0,
+                borderTopWidth: 1,
+                borderTopColor: colors.border,
+                paddingTop: 12,
+                marginTop: 8,
+              }}
+            >
+              <ActionButton theme={theme} label={t("close")} disabled={busy} onPress={() => setProvidersOpen(false)} />
             </View>
-          ))}
-        </SettingsCard>
-        <View style={{ gap: 8 }}>
-          <Field theme={theme} label={t("providerId")} value={providerId} onChangeText={setProviderId} disabled={busy} />
-          <ActionButton
-            theme={theme}
-            label={t("addProvider")}
-            disabled={busy || !requestedProvider || providers.includes(requestedProvider)}
-            onPress={() => {
-              void updateProviders(requestedProvider, true).then((ok) => {
-                if (ok) setProviderId("");
-              });
-            }}
-          />
-        </View>
-      </SettingsSection>
+          </Modal.Content>
+        </Modal>
+      ) : null}
 
       {dialog?.kind === "edit" ? (
         <ServerEditor
@@ -387,49 +481,34 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           }}
         />
       ) : dialog?.kind === "delete" ? (
-        <Modal
+        <ConfirmModal
+          theme={theme}
           title={t("removeNamed", { name: dialog.entry.name })}
           open={ready}
-          onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}
-        >
-          <Modal.Content>
-            <Text style={{ color: colors.foreground }}>{t("removeConfirmBody", { name: dialog.entry.name })}</Text>
-            {dialog.error ? <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>{t(dialog.error)}</Text> : null}
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-                borderTopWidth: 1,
-                borderTopColor: colors.border,
-                paddingTop: 12,
-              }}
-            >
-              <ActionButton
-                theme={theme}
-                label={t(busy ? "saving" : "remove")}
-                tone="danger"
-                disabled={busy || dialog.error === "serverDeleteConflict"}
-                onPress={() => {
-                  if (busy || dialog.error === "serverDeleteConflict") return;
-                  if (!matchesSavedEntry(dialog.entry)) {
-                    setDialog({ ...dialog, error: "serverDeleteConflict" });
-                    return;
-                  }
-                  setDialog({ ...dialog, error: undefined });
-                  void commit({
-                    ...baseValues,
-                    servers: baseValues.servers.filter(({ name }) => name !== dialog.entry.name),
-                  }).then((ok) => {
-                    if (ok) setDialog(null);
-                    else setDialog((current) => current?.kind === "delete" ? { ...current, error: "dialogSaveError" } : current);
-                  });
-                }}
-              />
-              <ActionButton theme={theme} label={t("cancel")} disabled={busy} onPress={() => setDialog(null)} />
-            </View>
-          </Modal.Content>
-        </Modal>
+          body={t("removeConfirmBody", { name: dialog.entry.name })}
+          bodyTone="none"
+          error={dialog.error ? t(dialog.error) : undefined}
+          confirmLabel={t(busy ? "saving" : "remove")}
+          confirmDisabled={dialog.error === "serverDeleteConflict"}
+          cancelLabel={t("cancel")}
+          busy={busy}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            if (busy || dialog.error === "serverDeleteConflict") return;
+            if (!matchesSavedEntry(dialog.entry)) {
+              setDialog({ ...dialog, error: "serverDeleteConflict" });
+              return;
+            }
+            setDialog({ ...dialog, error: undefined });
+            void commit({
+              ...baseValues,
+              servers: baseValues.servers.filter(({ name }) => name !== dialog.entry.name),
+            }).then((ok) => {
+              if (ok) setDialog(null);
+              else setDialog((current) => current?.kind === "delete" ? { ...current, error: "dialogSaveError" } : current);
+            });
+          }}
+        />
       ) : null}
       {exportOpen && ready ? <ExportDialog theme={theme} onClose={() => setExportOpen(false)} /> : null}
     </View>

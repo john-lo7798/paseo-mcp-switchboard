@@ -7,19 +7,12 @@ import { composioConnectedAppsRpc, composioToolkitsRpc, type ComposioToolkit } f
 import { ToolkitIcon } from "./composio-icon";
 import { connectedAppsQueryKey } from "./composio-query-keys";
 import { ToolkitDetails } from "./composio-toolkit-details";
-import { ActionButton, Callout, type Theme } from "./controls";
+import { ActionButton, Callout, GRID_GAP, gridCardWidth, type Theme } from "./controls";
 import { messages } from "./messages";
 
-const GRID_GAP = 12;
 const PAGE_STEP = 12;
 const SEARCH_BAR_MAX_WIDTH = 460;
 const SEARCH_CONTROL_HEIGHT = 44;
-
-function gridColumns(width: number) {
-  if (width >= 1200) return 3;
-  if (width >= 720) return 2;
-  return 1;
-}
 
 export function ComposioCatalog({ theme, hostId, onAuthError }: { theme: Theme; hostId: string; onAuthError: () => void }) {
   const { t } = useTranslation(messages);
@@ -58,8 +51,7 @@ export function ComposioCatalog({ theme, hostId, onAuthError }: { theme: Theme; 
   const hasMoreInPage = visibleCount < items.length;
   const nextCursor = query.data?.cursor && !cursors.includes(query.data.cursor) ? query.data.cursor : undefined;
   const showNextPage = !hasMoreInPage && Boolean(nextCursor);
-  const columns = gridColumns(gridWidth);
-  const cardWidth = columns === 1 ? ("100%" as const) : Math.floor((gridWidth - GRID_GAP * (columns - 1)) / columns);
+  const cardWidth = gridCardWidth(gridWidth);
   const handleGridLayout = (width: number) => {
     const next = Math.floor(width);
     if (next > 0 && next !== gridWidth) setGridWidth(next);

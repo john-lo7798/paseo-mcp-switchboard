@@ -3,16 +3,12 @@ import { mkdtemp, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import type { PluginServerContext, PluginSessionOpenRequest, PluginSettingsState } from "@getpaseo/plugin/server";
-import contribute from "../index.server.ts";
+import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { switchboardSettings } from "../shared/switchboard.ts";
+import { startPlugin, type SettingsRead } from "./fixtures/plugin.ts";
 
 const home = await mkdtemp(join(tmpdir(), "switchboard-startup-"));
-process.env.PASEO_HOME = home;
 after(() => rmdir(home));
-
-type SettingsRead = () => Promise<PluginSettingsState<typeof switchboardSettings.schema>>;
-type OpenHook = (payload: { request: PluginSessionOpenRequest }) => Promise<unknown>;
 
 const request: PluginSessionOpenRequest = {
   agentId: "agent",
@@ -30,19 +26,8 @@ const request: PluginSessionOpenRequest = {
   mcpServers: { existing: { type: "stdio", command: "existing" } },
 };
 
-function registerHook(read: SettingsRead): OpenHook {
-  let hook: OpenHook | undefined;
-  contribute({
-    registerSettings: () => ({ read }),
-    handle() {},
-    addHook(name: string, handler: OpenHook) {
-      assert.equal(name, "agent.open.before");
-      hook = handler;
-      return () => {};
-    },
-  } as unknown as PluginServerContext);
-  assert.ok(hook);
-  return hook;
+function registerHook(read: SettingsRead) {
+  return startPlugin(home, read).hook;
 }
 
 test("the registered hook reads current settings on every open and merges its own servers", async () => {

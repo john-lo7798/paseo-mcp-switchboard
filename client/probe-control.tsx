@@ -1,7 +1,7 @@
 import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
-import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useEffect, useState } from "react";
+import { Text, useWindowDimensions, View } from "react-native";
 import { prepareTestRpc, testSubscription, type ProbeInput, type ProbeResult, type ProbeTarget } from "../shared/connection-contracts.ts";
 import { redactValues } from "../shared/redact.ts";
 import type { McpServerConfig, ServerEntry } from "../shared/switchboard.ts";
@@ -30,17 +30,27 @@ function Consent({ intent, hostLabel, theme, compact, onConfirm, onCancel }: {
   onCancel: () => void;
 }) {
   const { t } = useTranslation(messages);
+  const { height } = useWindowDimensions();
   const { colors } = theme;
   const { config } = intent;
   const args = config.args ?? [];
   const envKeys = Object.keys(config.env ?? {});
   const redact = redactValues(Object.values(config.env ?? {}));
   const [expanded, setExpanded] = useState(args.length <= 5);
+  const scrollMaxHeight = compact
+    ? Math.min(260, Math.max(140, Math.floor(height * 0.42)))
+    : Math.min(420, Math.max(180, Math.floor(height * 0.5)));
+  const processNotes = (
+    <View style={{ gap: 6, flexShrink: 0, alignSelf: "stretch", minWidth: 0 }}>
+      <Text style={{ color: colors.foregroundMuted }}>{t("probeProcessLimit")}</Text>
+      <Text style={{ color: colors.foregroundMuted }}>{t("probeEnvironmentHint")}</Text>
+    </View>
+  );
   return (
     <Modal title={t("probeConsentTitle")} open onOpenChange={(open) => { if (!open) onCancel(); }}>
-      <Modal.Content scrollable={false}>
+      <Modal.Content scrollable={false} style={{ flexShrink: 1, minHeight: 0 }}>
         <ScrollView
-          style={{ maxHeight: compact ? 300 : 420, flexShrink: 1, flexGrow: 0 }}
+          style={{ maxHeight: scrollMaxHeight, flexShrink: 1, flexGrow: 0, minHeight: 0 }}
           contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
         >
           <View
@@ -104,16 +114,15 @@ function Consent({ intent, hostLabel, theme, compact, onConfirm, onCancel }: {
             </Text>
             <Text style={{ color: colors.foregroundMuted }}>{t("probeHome")}</Text>
           </View>
+          {compact ? processNotes : null}
         </ScrollView>
-        <View style={{ gap: 6, flexShrink: 0, alignSelf: "stretch", minWidth: 0 }}>
-          <Text style={{ color: colors.foregroundMuted }}>{t("probeProcessLimit")}</Text>
-          <Text style={{ color: colors.foregroundMuted }}>{t("probeEnvironmentHint")}</Text>
-        </View>
+        {!compact ? processNotes : null}
         <View
           style={{
             flexDirection: "row",
             flexWrap: "wrap",
             gap: 8,
+            flexShrink: 0,
             borderTopWidth: 1,
             borderTopColor: colors.border,
             paddingTop: 12,
@@ -163,16 +172,94 @@ function Result({ result, theme }: { result: ProbeResult; theme: Theme }) {
   );
 }
 
-export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme, actions }: {
+export function ProbeInlineStatus({ result, running, theme }: {
+  result?: ProbeResult;
+  running: boolean;
+  theme: Theme;
+}) {
+  const { t } = useTranslation(messages);
+  const { colors } = theme;
+  if (running) {
+    return (
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        accessibilityLiveRegion="polite"
+        style={{ color: colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}
+      >
+        {t("probeRunning")}
+      </Text>
+    );
+  }
+  if (!result || !result.ok) return null;
+  const total = result.toolCount ?? result.toolNames?.length ?? 0;
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}
+    >
+      <Icon name="Check" size={12} color={colors.statusSuccess} />
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={{ color: colors.statusSuccess, fontSize: 12, fontWeight: "600", flexShrink: 1 }}
+      >
+        {t(total === 1 ? "probeCompactSuccessOne" : "probeCompactSuccess", { total, ms: result.ms })}
+      </Text>
+    </View>
+  );
+}
+
+export function ProbeDetails({ result, theme }: { result?: ProbeResult; theme: Theme }) {
+  const { t } = useTranslation(messages);
+  const { colors } = theme;
+  if (!result) return null;
+  const server = [result.server?.name, result.server?.version].filter(Boolean).join(" ");
+  const hasExtras = Boolean(!result.ok || server || result.protocolVersion || result.toolNames?.length || result.hasMore || result.stderrTail);
+  if (!hasExtras) return null;
+  return (
+    <View
+      style={{
+        gap: 4,
+        backgroundColor: colors.surface0,
+        borderColor: result.ok ? colors.border : colors.statusDanger,
+        borderWidth: 1,
+        borderRadius: 7,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+      }}
+      accessibilityLiveRegion="polite"
+    >
+      {!result.ok ? (
+        <Text style={{ color: colors.statusDanger, fontSize: 12, fontWeight: "600" }}>
+          {t(result.message ?? "probeConnectFailed")}
+        </Text>
+      ) : null}
+      {server ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{server}</Text> : null}
+      {result.protocolVersion ? (
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("probeProtocol", { version: result.protocolVersion })}</Text>
+      ) : null}
+      {result.toolNames?.length ? (
+        <Text style={{ color: colors.foreground, fontSize: 12 }}>{result.toolNames.join(", ")}</Text>
+      ) : null}
+      {result.hasMore ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("probeFirstPage")}</Text> : null}
+      {result.stderrTail ? (
+        <ScrollView nestedScrollEnabled style={{ maxHeight: 112, marginTop: 4 }}>
+          <Text selectable style={{ color: colors.foregroundMuted, fontSize: 12, fontFamily: "monospace" }}>{result.stderrTail}</Text>
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+}
+
+export function useProbe({ entry, revision, busy, hostLabel, compact, theme }: {
   entry: Pick<ServerEntry, "name"> & { config?: ServerEntry["config"] };
   revision?: string;
   busy: boolean;
   hostLabel: string;
   compact: boolean;
   theme: Theme;
-  actions?: ReactNode;
 }) {
-  const { t } = useTranslation(messages);
   const prepare = useRpc(prepareTestRpc);
   const [consent, setConsent] = useState<Intent | null>(null);
   const [run, setRun] = useState<Run | null>(null);
@@ -189,41 +276,26 @@ export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme,
     const pending: Run = { revision };
     setRun(pending);
     void prepare({ name, revision }).then(
-      (input) => setRun((current) => current === pending ? { ...pending, input } : current),
+      (nextInput) => setRun((current) => current === pending ? { ...pending, input: nextInput } : current),
       () => setRun((current) => current === pending ? { ...pending, result: interrupted } : current),
     );
   }
 
-  return (
-    <View style={{ gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {actions}
-        <ActionButton
-          theme={theme}
-          label={t("probeTest")}
-          accessibilityLabel={t("probeNamed", { name: entry.name })}
-          disabled={!canStart}
-          onPress={() => {
-            if (!canStart) return;
-            const input = { name: entry.name, revision };
-            if (entry.config?.type === "stdio") setConsent({ ...input, config: entry.config });
-            else start(input);
-          }}
-        />
-      </View>
-      {currentRun?.result ? <Result result={currentRun.result} theme={theme} /> : null}
-      {running ? (
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10 }} accessibilityLiveRegion="polite">
-          {input ? (
-            <PendingProbe key={input.ticket} input={input} onResult={(result) => {
-              setRun((current) => current?.input?.ticket === input.ticket && !current.result
-                ? { ...current, result }
-                : current);
-            }} />
-          ) : null}
-          <Text style={{ color: theme.colors.foregroundMuted }}>{t("probeRunning")}</Text>
-          <ActionButton theme={theme} label={t("cancel")} onPress={() => setRun(null)} />
-        </View>
+  function trigger() {
+    if (!canStart) return;
+    const target = { name: entry.name, revision };
+    if (entry.config?.type === "stdio") setConsent({ ...target, config: entry.config });
+    else start(target);
+  }
+
+  const overlay = (
+    <>
+      {running && input ? (
+        <PendingProbe key={input.ticket} input={input} onResult={(result) => {
+          setRun((current) => current?.input?.ticket === input.ticket && !current.result
+            ? { ...current, result }
+            : current);
+        }} />
       ) : null}
       {consent && canStart && consent.revision === revision ? (
         <Consent
@@ -235,6 +307,49 @@ export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme,
           onConfirm={() => { setConsent(null); start(consent); }}
         />
       ) : null}
+    </>
+  );
+
+  return {
+    canStart,
+    running,
+    result: currentRun?.result,
+    trigger,
+    cancel: () => setRun(null),
+    overlay,
+  };
+}
+
+export function ProbeControl({ entry, revision, busy, hostLabel, compact, theme }: {
+  entry: Pick<ServerEntry, "name"> & { config?: ServerEntry["config"] };
+  revision?: string;
+  busy: boolean;
+  hostLabel: string;
+  compact: boolean;
+  theme: Theme;
+}) {
+  const { t } = useTranslation(messages);
+  const probe = useProbe({ entry, revision, busy, hostLabel, compact, theme });
+
+  return (
+    <View style={{ gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <ActionButton
+          theme={theme}
+          label={t("probeTest")}
+          accessibilityLabel={t("probeNamed", { name: entry.name })}
+          disabled={!probe.canStart}
+          onPress={probe.trigger}
+        />
+      </View>
+      {probe.result ? <Result result={probe.result} theme={theme} /> : null}
+      {probe.running ? (
+        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10 }} accessibilityLiveRegion="polite">
+          <Text style={{ color: theme.colors.foregroundMuted }}>{t("probeRunning")}</Text>
+          <ActionButton theme={theme} label={t("cancel")} onPress={probe.cancel} />
+        </View>
+      ) : null}
+      {probe.overlay}
     </View>
   );
 }

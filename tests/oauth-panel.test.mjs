@@ -121,7 +121,7 @@ test("OAuth badge stays neutral while status loads or fails and hides orphan act
 
 test("OAuth single-server and orphan disconnect require confirmation before calling RPC", async (t) => {
   const screen = mountScreen(t);
-  const { disconnectedOAuthUrls } = screen.mocks;
+  const { disconnectedOAuthUrls, toasts } = screen.mocks;
   const entry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://resource.test/mcp" } };
   const orphanUrl = "https://orphan.test/mcp";
   screen.mocks.oauthStatus = {
@@ -133,32 +133,125 @@ test("OAuth single-server and orphan disconnect require confirmation before call
   await screen.render(screen.ready("saved", { servers: [entry] }));
   await screen.waitForText("oauthConnected");
 
-  const disconnectButtons = () => screen.findAll("Pressable", { accessibilityLabel: "oauthDisconnect" });
-  assert.equal(disconnectButtons().length, 2);
+  // Connected server disconnect lives in the card overflow menu; orphan disconnect stays in the credentials section.
+  assert.equal(screen.findAll("Pressable", { accessibilityLabel: "oauthDisconnect" }).length, 1);
 
-  // Server entry disconnect: cancel calls no RPC, confirm calls disconnect RPC.
+  // Server entry disconnect via "..." menu: cancel calls no RPC, confirm calls disconnect RPC and shows toast.
   const before = disconnectedOAuthUrls.length;
-  await act(async () => disconnectButtons()[0].props.onPress());
+  await screen.press("moreActionsNamed");
+  assert.equal(screen.findAll("Pressable", { accessibilityLabel: "oauthDisconnect" }).length, 2);
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "oauthDisconnect" })[0].props.onPress());
   assert.ok(screen.text("oauthDisconnectWarning"));
   assert.equal(disconnectedOAuthUrls.length, before);
   await screen.press("cancel");
   assert.equal(Boolean(screen.text("oauthDisconnectWarning")), false);
   assert.equal(disconnectedOAuthUrls.length, before);
 
-  await act(async () => disconnectButtons()[0].props.onPress());
+  const beforeServerToast = toasts.length;
+  await screen.press("moreActionsNamed");
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "oauthDisconnect" })[0].props.onPress());
   await screen.press("oauthDisconnectConfirm");
   assert.deepEqual(disconnectedOAuthUrls.slice(before), [entry.config.url]);
   assert.equal(Boolean(screen.text("oauthDisconnectWarning")), false);
+  assert.deepEqual(toasts.slice(beforeServerToast), ["oauthDisconnected"]);
 
   // Orphan disconnect: cancel calls no RPC, confirm calls disconnect RPC with orphan URL.
   const beforeOrphan = disconnectedOAuthUrls.length;
-  await act(async () => disconnectButtons()[1].props.onPress());
+  await screen.press("oauthDisconnect");
   assert.ok(screen.text("oauthDisconnectWarning"));
   assert.equal(disconnectedOAuthUrls.length, beforeOrphan);
   await screen.press("cancel");
   assert.equal(disconnectedOAuthUrls.length, beforeOrphan);
 
-  await act(async () => disconnectButtons()[1].props.onPress());
+  await screen.press("oauthDisconnect");
   await screen.press("oauthDisconnectConfirm");
   assert.deepEqual(disconnectedOAuthUrls.slice(beforeOrphan), [orphanUrl]);
+});
+
+test("OAuth disconnect and clear credentials show success toasts and report RPC failures", async (t) => {
+  const screen = mountScreen(t);
+  const { toasts } = screen.mocks;
+  const orphanUrl = "https://orphan.test/mcp";
+  screen.mocks.oauthStatus = {
+    ...emptyOAuthStatus(),
+    orphans: [{ url: orphanUrl, issuer: "https://issuer.test" }],
+  };
+  await screen.render(screen.ready("saved"));
+  await screen.waitForText("oauthClear");
+
+  const beforeDisconnect = toasts.length;
+  await screen.press("oauthDisconnect");
+  await screen.press("oauthDisconnectConfirm");
+  assert.deepEqual(toasts.slice(beforeDisconnect), ["oauthDisconnected"]);
+
+  const beforeClear = toasts.length;
+  await screen.press("oauthClear");
+  await screen.press("oauthClearConfirm");
+  assert.equal(screen.mocks.clearCalls, 1);
+  assert.deepEqual(toasts.slice(beforeClear), ["oauthCleared"]);
+
+  screen.mocks.rpcs["switchboard.credentials.clear"] = async () => { throw new Error("clear failed"); };
+  const beforeError = toasts.length;
+  await screen.press("oauthClear");
+  await screen.press("oauthClearConfirm");
+  assert.deepEqual(toasts.slice(beforeError), ["oauthUnavailable"]);
+});
+
+test("stale OAuth disconnect confirmation invalidates when the server URL changes and does not disconnect the new URL", async (t) => {
+  const screen = mountScreen(t);
+  const { disconnectedOAuthUrls } = screen.mocks;
+  const oldUrl = "https://old.test/mcp";
+  const newUrl = "https://new.test/mcp";
+  const oldEntry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: oldUrl } };
+  const newEntry = { name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: newUrl } };
+  let oauthReads = 0;
+  screen.mocks.oauthRead = async () => { oauthReads += 1; return screen.mocks.oauthStatus; };
+  screen.mocks.oauthStatus = {
+    ...emptyOAuthStatus(),
+    entries: [{ name: "remote", url: oldUrl, state: "connected", issuer: "https://issuer.test" }],
+  };
+
+  await screen.render(screen.ready("rev-1", { servers: [oldEntry] }));
+  await screen.waitForText("oauthConnected");
+
+  await screen.press("moreActionsNamed");
+  await screen.press("oauthDisconnect");
+  assert.equal(Boolean(screen.text("oauthDisconnectWarning")), true);
+  const staleConfirm = screen.find("Pressable", { accessibilityLabel: "oauthDisconnectConfirm" }).props.onPress;
+
+  // Same-name server now points to a new URL with its own connected credential.
+  const readsBefore = oauthReads;
+  screen.mocks.oauthStatus = {
+    ...emptyOAuthStatus(),
+    entries: [{ name: "remote", url: newUrl, state: "connected", issuer: "https://issuer.test" }],
+  };
+  await screen.render(screen.ready("rev-2", { servers: [newEntry] }));
+  await screen.refreshOAuth();
+  await screen.waitFor(() => oauthReads > readsBefore && Boolean(screen.text("oauthConnected")));
+
+  assert.equal(Boolean(screen.text("oauthDisconnectWarning")), false);
+  const before = disconnectedOAuthUrls.length;
+  await act(async () => staleConfirm());
+  assert.deepEqual(disconnectedOAuthUrls.slice(before), []);
+});
+
+test("orphan OAuth entries strip query and fragment for display while passing the original URL to disconnect RPC", async (t) => {
+  const screen = mountScreen(t);
+  const { disconnectedOAuthUrls } = screen.mocks;
+  const rawOrphanUrl = "https://orphan.test/mcp?secret=fixture#frag";
+  screen.mocks.oauthStatus = {
+    ...emptyOAuthStatus(),
+    orphans: [{ url: rawOrphanUrl, issuer: "https://issuer.test" }],
+  };
+
+  await screen.render(screen.ready("saved"));
+  await screen.waitForText("oauthOrphanHint");
+
+  assert.equal(Boolean(screen.text("https://orphan.test/mcp")), true);
+  assert.equal(Boolean(screen.text(rawOrphanUrl)), false);
+
+  const before = disconnectedOAuthUrls.length;
+  await screen.press("oauthDisconnect");
+  await screen.press("oauthDisconnectConfirm");
+  assert.deepEqual(disconnectedOAuthUrls.slice(before), [rawOrphanUrl]);
 });

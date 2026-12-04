@@ -114,7 +114,7 @@ test("Composio enabled hint explains sign-in and provider selection in both lang
   await screen.waitForText("composioSignedOut");
   assert.ok(screen.text("composioManagedEnabled"));
   assert.match(messages.resources.en.composioManagedEnabled, /after you sign in.*selected providers/i);
-  assert.match(messages.resources["zh-CN"].composioManagedEnabled, /登录后.*已勾选.*注入/);
+  assert.match(messages.resources["zh-CN"].composioManagedEnabled, /登录后.*注入.*已勾选/);
 });
 
 test("Composio sign-out prompts describe the session closure request and key handling", () => {

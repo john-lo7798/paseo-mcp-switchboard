@@ -7,10 +7,9 @@ import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
-import contribute from "../index.server.ts";
 import { exportRpc, prepareTestRpc, testSubscription, type ProbeInput, type ProbeResult, type ProbeTarget } from "../shared/connection-contracts.ts";
 import { switchboardSettings, type McpServerConfig, type ServerEntry } from "../shared/switchboard.ts";
+import { startPlugin } from "./fixtures/plugin.ts";
 import { probeConnection } from "./probe.ts";
 
 const paseoHome = await mkdtemp(join(tmpdir(), "switchboard-probe-home-"));
@@ -178,19 +177,11 @@ type PrepareHandler = (target: ProbeTarget) => ProbeInput;
 type ExportHandler = (input: { format: "claude" }) => Promise<unknown>;
 
 function installHandlers(entries: ServerEntry[]) {
-  const saved = { status: "ready", revision: "saved", values: switchboardSettings.schema.parse({ servers: entries }) };
-  let probe: TestHandler | undefined;
-  let prepare: PrepareHandler | undefined;
-  let exportSaved: ExportHandler | undefined;
-  const cleanup = contribute({
-    registerSettings: () => ({ read: async () => saved }),
-    addHook: () => () => {},
-    handle(contract: { name: string }, handler: TestHandler | PrepareHandler | ExportHandler) {
-      if (contract.name === testSubscription.name) probe = handler as TestHandler;
-      if (contract.name === prepareTestRpc.name) prepare = handler as PrepareHandler;
-      if (contract.name === exportRpc.name) exportSaved = handler as ExportHandler;
-    },
-  } as unknown as PluginServerContext);
+  const saved = { status: "ready" as const, revision: "saved", values: switchboardSettings.schema.parse({ servers: entries }) };
+  const { cleanup, handlers } = startPlugin(paseoHome, async () => saved);
+  const probe = handlers.get(testSubscription.name) as TestHandler | undefined;
+  const prepare = handlers.get(prepareTestRpc.name) as PrepareHandler | undefined;
+  const exportSaved = handlers.get(exportRpc.name) as ExportHandler | undefined;
   assert.ok(probe && prepare && exportSaved);
   return { probe, prepare, cleanup, exportSaved };
 }

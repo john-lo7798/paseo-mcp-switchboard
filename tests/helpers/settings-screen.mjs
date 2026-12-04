@@ -25,6 +25,8 @@ beforeEach(() => {
     toasts: [],
     subscriptions: [],
     prepared: [],
+    dimensions: { width: 1024, height: 900 },
+    clearCalls: 0,
   };
   mocks.oauthRead = async () => mocks.oauthStatus;
   mocks.openExternalImpl = async (url) => { mocks.openedAuthorizationUrls.push(url); };
@@ -59,7 +61,10 @@ beforeEach(() => {
       mocks.disconnectedOAuthUrls.push(url);
       return { ok: true };
     },
-    "switchboard.credentials.clear": async () => ({ cleared: true }),
+    "switchboard.credentials.clear": async () => {
+      mocks.clearCalls += 1;
+      return { cleared: true };
+    },
   };
   state = mocks;
 });
@@ -131,13 +136,17 @@ mock.module("@getpaseo/plugin/client/ui", { namedExports: {
     return { show: (message) => { toasts.push(message); } };
   },
 } });
-mock.module("react-native", { namedExports: { Image: "Image", View: "View", Text: "Text", Pressable: "Pressable" } });
+mock.module("react-native", { namedExports: {
+  Image: "Image", View: "View", Text: "Text", Pressable: "Pressable",
+  useWindowDimensions: () => state.dimensions,
+} });
 
 const { SwitchboardScreen } = await import("../../client/settings-screen.tsx");
 export const { messages } = await import("../../client/messages.ts");
 
-export function mountScreen(t, { compact = false, saveImpl } = {}) {
+export function mountScreen(t, { compact = false, dimensions, saveImpl } = {}) {
   const testState = state;
+  if (dimensions) testState.dimensions = dimensions;
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   const save = t.mock.fn(saveImpl ?? (async () => true));
   const reload = t.mock.fn(async () => {});
@@ -185,7 +194,10 @@ export function mountScreen(t, { compact = false, saveImpl } = {}) {
     assert.equal(Boolean(check()), true);
   };
   const waitForText = (value) => waitFor(() => text(value));
-  const toggleClaudeOff = () => act(async () => find("SettingsSwitch", { label: "claude" }).props.onValueChange(false));
+  const toggleClaudeOff = async () => {
+    if (!find("SettingsSwitch", { label: "claude" })) await press("manageProviders");
+    await act(async () => find("SettingsSwitch", { label: "claude" }).props.onValueChange(false));
+  };
   const refreshOAuth = () => act(async () => { await queryClient.invalidateQueries({ queryKey: ["switchboard", "first", "oauth-status"] }); });
   return { mocks: testState, save, reload, ready, render, unmount, find, findAll, press, text, waitFor, waitForText, toggleClaudeOff, refreshOAuth };
 }
