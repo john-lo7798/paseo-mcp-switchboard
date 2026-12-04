@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
 import { switchboardSettings } from "../shared/switchboard.ts";
 import { startPlugin, type SettingsRead } from "./fixtures/plugin.ts";
 
@@ -36,8 +37,9 @@ test("the registered hook reads current settings on every open and merges its ow
     servers: [{ id: "example", name: "example", enabled: true, config }],
   });
   const open = registerHook(async () => ({ status: "ready", revision: "revision", values }));
-  assert.deepEqual(await open({ request }), {
-    ...request,
+  const { metadata: _metadata, ...openRequest } = request;
+  assert.deepEqual(await open({ request: { ...request, metadata: { mcpSwitchboardTag: "tag" } } }), {
+    ...openRequest,
     mcpServers: { ...request.mcpServers, example: config },
   });
   values = switchboardSettings.schema.parse({});
@@ -60,16 +62,27 @@ test("history and Bots opens do not read settings", async (t) => {
 });
 
 test("the hook skips failed, invalid and stalled reads without logging settings content", async (t) => {
+  const openRequest = { ...request, provider: "fixture-provider" };
   const log = t.mock.method(console, "error", () => {});
-  const invalid = registerHook(async () => ({ status: "invalid", revision: "revision", error: "fixture-secret" }));
-  const rejected = registerHook(async () => { throw new Error("fixture-secret"); });
-  assert.equal(await invalid({ request }), undefined);
-  assert.equal(await rejected({ request }), undefined);
+  const invalid = startPlugin(home, async () => ({ status: "invalid", revision: "revision", error: "fixture-secret" }));
+  const rejected = startPlugin(home, async () => { throw new Error("fixture-secret"); });
+  const stalled = startPlugin(home, () => new Promise(() => {}));
+  assert.equal(await invalid.hook({ request: openRequest }), undefined);
+  assert.equal(await rejected.hook({ request: openRequest }), undefined);
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const stalled = registerHook(() => new Promise(() => {}))({ request });
+  const opening = stalled.hook({ request: openRequest });
   t.mock.timers.tick(3_000);
-  assert.equal(await stalled, undefined);
-  assert.equal(log.mock.callCount(), 3);
-  assert.doesNotMatch(JSON.stringify(log.mock.calls.map(({ arguments: args }) => args)), /fixture-secret/);
+  assert.equal(await opening, undefined);
+  for (const app of [invalid, rejected, stalled]) {
+    const result = await app.rpc(sessionMcpRpc, { agentId: request.agentId });
+    assert.equal(result.record?.reason, "settingsUnavailable");
+    assert.deepEqual(result.record?.entries, []);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-secret/);
+  }
+  const draft = await invalid.rpc(sessionMcpRpc, { provider: openRequest.provider });
+  assert.deepEqual(draft.preview, { provider: openRequest.provider, entries: [], reason: "settingsUnavailable" });
+  const calls = log.mock.calls.map(({ arguments: args }) => args);
+  assert.equal(calls.filter(([message]) => String(message).startsWith("[mcp-switchboard]")).length, 3);
+  assert.doesNotMatch(JSON.stringify(calls), /fixture-secret/);
 });

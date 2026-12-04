@@ -4,6 +4,18 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-12-04
+
+### Added
+
+- Read-only **MCP** entry in running sessions, new-session drafts, and New workspace—shown as a compact chip beside the composer on wide screens, as a full-width row at the bottom of the model selector panel when the composer overflows, and at the bottom of the **Agent settings** sheet (opened from the model button) on phones and narrow screens—showing how many MCP servers Switchboard injected (or will inject), with an amber dot for skipped enabled servers or pending settings changes, `~` when estimated, `0` with a red dot if settings cannot be read, and `!` on load errors.
+- In-session MCP modal (centered dialog on desktop, host bottom sheet on phones and narrow screens) with two read-only groups: **Injected by this plugin** (exact injected/skipped entries and skip reasons, draft preview before the first message, or an estimate when no session record is available) and **Native config** (names inferred read-only from the current provider's CLI config file, or all three CLI config files in a draft before a model is selected, with duplicate-name and unreadable-file warnings), plus a button at the bottom to open MCP Switchboard settings.
+- Notice banner in the dialog whenever saved settings differ from what was injected when the session started, reminding you to restart the session for changes to take effect.
+
+### Changed
+
+- Settings format is unchanged from 0.6.x—upgrading does not require restarting running agents, and you can downgrade directly back to 0.6.x (already-running agents show an estimated MCP list until reopened).
+
 ## [0.6.0] - 2026-12-04
 
 ### Changed

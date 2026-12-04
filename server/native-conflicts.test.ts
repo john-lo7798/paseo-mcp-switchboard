@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { findNativeConflicts } from "./native-conflicts.ts";
+import { findNativeConflicts, listNativeMcp } from "./native-conflicts.ts";
 
 async function fixtureHome(t: TestContext) {
   const home = await mkdtemp(join(tmpdir(), "mcp-switchboard-"));
@@ -120,4 +120,83 @@ test("reports malformed or unreadable config sources without exposing errors or 
   } finally {
     await rmdir(blocked);
   }
+});
+
+test("lists only the selected provider and Claude's exact project without exposing config values", async (t) => {
+  const { home, write } = await fixtureHome(t);
+  await write(".claude.json", JSON.stringify({
+    mcpServers: { global: { url: "https://user:fixture-password@example.test" } },
+    projects: {
+      "/work/repo": { mcpServers: { project: { env: { TOKEN: "private-project" } }, global: {} } },
+      "/work/repo/other": { mcpServers: { other: {} } },
+    },
+  }));
+  await write(".codex/config.toml", '[mcp_servers."codex-only"]\nurl = "https://private-codex.example.test"');
+  await write(".gemini/config/mcp_config.json", '{"mcpServers":{"agy-only":{"headers":{"Authorization":"private-agy"}}}}');
+  const pluginNames = ["project", "agy-only"];
+  const global = { name: "global", sources: ["~/.claude.json"], conflict: false };
+  assert.deepEqual(await listNativeMcp("claude", "/work/repo", pluginNames, home), {
+    entries: [global, { name: "project", sources: ["~/.claude.json"], conflict: true }], unreadable: [],
+  });
+  for (const cwd of [undefined, "/work/repo/", "/work"]) {
+    assert.deepEqual(await listNativeMcp("claude", cwd, pluginNames, home), { entries: [global], unreadable: [] });
+  }
+  assert.deepEqual(await listNativeMcp("codex", "/work/repo", pluginNames, home), {
+    entries: [{ name: "codex-only", sources: ["~/.codex/config.toml"], conflict: false }], unreadable: [],
+  });
+  for (const provider of ["antigravity", "better-paseo-antigravity"]) {
+    assert.deepEqual(await listNativeMcp(provider, "/work/repo", pluginNames, home), {
+      entries: [{ name: "agy-only", sources: ["~/.gemini/config/mcp_config.json"], conflict: true }], unreadable: [],
+    });
+  }
+  assert.deepEqual(await listNativeMcp("other", "/work/repo", pluginNames, home), { entries: [], unreadable: [] });
+});
+
+test("reports unreadable configs only for the selected provider and treats missing files as empty", async (t) => {
+  const { home, write } = await fixtureHome(t);
+  await write(".claude.json", '{"mcpServers": "private-fixture"');
+  const blocked = join(home, ".gemini", "config", "mcp_config.json");
+  await mkdir(blocked);
+  try {
+    assert.deepEqual(await listNativeMcp("claude", undefined, [], home), { entries: [], unreadable: ["~/.claude.json"] });
+    assert.deepEqual(await listNativeMcp("codex", undefined, [], home), { entries: [], unreadable: [] });
+    assert.deepEqual(await listNativeMcp("antigravity", undefined, [], home), { entries: [], unreadable: ["~/.gemini/config/mcp_config.json"] });
+  } finally {
+    await rmdir(blocked);
+  }
+});
+
+test("merges all CLI configs by name when no provider is selected, using only Claude's top level", async (t) => {
+  const { home, write } = await fixtureHome(t);
+  await write(".claude.json", JSON.stringify({
+    mcpServers: { shared: { url: "https://user:fixture-password@example.test" }, claude: {} },
+    projects: { "/work/repo": { mcpServers: { project: {} } } },
+  }));
+  await write(".codex/config.toml", "[mcp_servers.shared]\n[mcp_servers.codex.env]\nTOKEN = 'fixture-token'");
+  await write(".gemini/config/mcp_config.json", '{"mcpServers":{"shared":{},"agy":{}}}');
+  const expected = {
+    entries: [
+      { name: "shared", sources: ["~/.claude.json", "~/.codex/config.toml", "~/.gemini/config/mcp_config.json"], conflict: true },
+      { name: "claude", sources: ["~/.claude.json"], conflict: false },
+      { name: "codex", sources: ["~/.codex/config.toml"], conflict: false },
+      { name: "agy", sources: ["~/.gemini/config/mcp_config.json"], conflict: false },
+    ],
+    unreadable: [],
+  };
+  assert.deepEqual(await listNativeMcp(undefined, undefined, ["shared"], home), expected);
+  assert.deepEqual(await listNativeMcp(undefined, "/work/repo", ["shared"], home), expected);
+});
+
+test("lists unreadable files alongside the available configs when no provider is selected", async (t) => {
+  const { home, write } = await fixtureHome(t);
+  await write(".claude.json", '{"mcpServers":{"claude":{}}}');
+  await write(".codex/config.toml", "[mcp_servers.invalid");
+  await write(".gemini/config/mcp_config.json", '{"mcpServers":{"agy":{}}}');
+  assert.deepEqual(await listNativeMcp(undefined, undefined, [], home), {
+    entries: [
+      { name: "claude", sources: ["~/.claude.json"], conflict: false },
+      { name: "agy", sources: ["~/.gemini/config/mcp_config.json"], conflict: false },
+    ],
+    unreadable: ["~/.codex/config.toml"],
+  });
 });
