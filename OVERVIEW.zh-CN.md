@@ -1,34 +1,57 @@
-MCP 总控台让你在每台 Paseo 主机上维护一份 MCP 服务器清单，在 agent 启动时把已启用的服务器注入给它。
+在每台 Paseo 主机上统一管理一份 MCP 服务器清单给多家 agent 共用，内置 OAuth 登录和 Composio 集成，全程不改任何 CLI 的原生配置文件。
+
+## 亮点
+
+- **不碰原生配置：** 只在 Paseo 启动 agent 时注入，也只在 Paseo 里生效。关掉某个服务器或插件后，之后启动的 agent 就不再收到它，各家原生配置文件保持干净（仅在保存时**只读**检查同名冲突）。
+- **一份清单，多家共用：** 同一份清单同时注入多个 Provider（`claude`、`codex`、`antigravity`、`better-paseo-antigravity`，也支持手动添加自定义 Provider ID），全局 **Provider** 开关安装即默认勾选这 4 个。
+- **完整的日常管理：** 支持 **stdio / HTTP / SSE**；支持粘贴 JSON 批量导入（自动跳过已有重名条目）、一键测试连通性（stdio 会先弹确认窗），以及导出 **Claude JSON**、**Codex TOML** 或 **Antigravity JSON** 文本供复制（只生成文本，不写文件）。
+- **更省心的 OAuth 登录：** 真正的 OAuth token 不会交给 agent，agent 只拿到本机 `127.0.0.1` 网关地址和本地口令，token 由插件自动刷新；手机或远程浏览器可通过粘贴回调网址完成登录。
+- **内置 Composio 集成：** 浏览器登录即可在设置页里浏览应用目录、查看工具、连接和管理关联账号。
+- **三端通用、状态直观：** 服务器卡片直接展示认证状态和最近一次测试结果（工具数与耗时），列表上方提供 **管理 Provider** 弹窗，未勾选任何 Provider 时会直接警告；桌面、网页、手机三端通用，支持中英文界面。
 
 ## 工作方式
 
-当已勾选的 provider 启动交互式 agent 时，Paseo 会把清单中启用的服务器直接传给该 provider。已在 `claude`、`codex`、`antigravity` 和 `better-paseo-antigravity` 四种 provider 上实测能收到并调用注入的 MCP。
+当已勾选的 Provider 在 Paseo 里启动交互式 agent 时，MCP 总控台会把本主机清单中已启用的服务器（包括已启用并登录的 **Composio MCP**）一起注入给它。修改配置后，对之后新启动或重启的 agent 生效。
 
-Provider 是全局设置：安装后默认已勾选 `claude`、`codex`、`antigravity` 和 `better-paseo-antigravity`，开着的服务器（包括 Composio MCP）都会注入给已勾选的 provider；如果一个都不勾，就不会注入给任何 agent，设置页也会显示警告。带 Bots 标签（`paseo-bots.bot`）的 agent 以及仅查看历史的打开会跳过注入。插件不会写回各 CLI 的原生配置文件。
+- **Provider 全局开关：** 安装后默认已勾选 `claude`、`codex`、`antigravity` 和 `better-paseo-antigravity`。如果一个都不勾，就不会注入给任何 agent，列表顶部也会弹出警告。
+- **自动跳过的场景：** 带 Bots 标签（`paseo-bots.bot`）的 agent 会跳过注入——Paseo Bots 有自己的一套 MCP 配置和登录管理，跳过可以避免和它自己的配置打架；仅查看历史记录的打开也会跳过。
+- **只读重名提醒：** 保存时会只读检查 Claude Code、Codex 和 Antigravity 的原生配置，遇到同名条目会给出提示。
 
-## 设置
+## 快速上手
 
-打开 **设置 → 插件 → MCP Switchboard**（也可以按 Cmd+K，Windows/Linux 为 Ctrl+K，搜索 “MCP” 直达），可以添加、编辑或开关 stdio、HTTP 和 SSE 服务器；也可以粘贴 JSON（含 `mcpServers` 或以服务器名为键的对象），预览有效条目并自动跳过清单中已有的同名条目。
+1. 打开 **设置 → 插件 → MCP 总控台**（或按 `Cmd+K` / `Ctrl+K` 搜索 “MCP” 或 “总控台” 直达）。
+2. 点 **添加服务器** 填写 **stdio**、**HTTP** 或 **SSE** 配置，或点 **导入 JSON** 粘贴含 `mcpServers` 的对象（或直接以服务器名为键的对象）。导入前会预览有效条目，并自动跳过清单里已有的同名条目。
+3. 在服务器卡片上可直接查看认证状态和连接测试结果。对已保存的 HTTP 或 stdio 服务器点 **测试**，可检查连通性并查看第一页工具（OAuth 和 Composio 显示第一页工具数；测试 stdio 前一定会先弹确认窗）。
+4. 点列表上方的 **管理 Provider**，在弹窗里开关 Provider 或手动增删自定义 Provider ID。
+5. 想把清单带到 Paseo 外部使用？点 **导出配置** 即可生成 **Claude JSON**、**Codex TOML** 或 **Antigravity JSON** 文本供手动复制，不会写入任何文件。
 
-对已保存的 HTTP 或 stdio 服务器点击 **测试**，可以验证连通性并查看第一页工具数。点击 **导出配置**，可将已保存且已启用的条目生成 Claude JSON、Codex TOML 或 Antigravity JSON 文本供复制——导出只生成文本，不会写任何文件。
+## OAuth 登录
 
-对支持动态客户端注册的 Streamable HTTP 服务器（如 Notion、Linear），可在编辑器里开启 **OAuth 登录**（要求 HTTPS 网址；本机调试允许 `localhost` 和 `127.0.0.1`）。保存后先点 **登录**，再点 **在浏览器中授权**。在手机或远程浏览器上授权后页面打不开是正常的——复制浏览器地址栏里的完整网址，回到 Paseo 展开 **从别的设备登录？**，粘贴并在 10 分钟内完成登录。导出的 OAuth 条目只包含上游 URL，不含 token，需要在目标 CLI 里自己登录。
+适用于支持动态客户端注册的 Streamable HTTP 服务器（例如 Notion、Linear）：
 
-可以点服务器列表上方的 **管理 Provider** 在弹窗里开关或手动添加 provider，但请只勾选支持 MCP 的 provider，勾选不支持 MCP 的 provider 会导致对应的 agent 启动失败。需要 Paseo 0.18.2 或更高版本。
+1. 在服务器编辑器里开启 **OAuth 登录**（要求 HTTPS 网址；本机调试允许 `localhost` 和 `127.0.0.1`）并保存。
+2. 在卡片上先点 **登录**，再点 **在浏览器中授权**。
+3. 如果浏览器和 Paseo daemon 在同一台电脑上，授权后会自动完成；如果在手机或另一台设备上，授权后页面打不开是正常的——复制浏览器地址栏里的完整网址，回到 Paseo 展开 **从别的设备登录？**，粘贴并在 10 分钟内点 **完成登录**。
+
+agent 拿到的是本机 `127.0.0.1` 网关地址和本地口令，而不是真正的 OAuth token；真实 token 留在插件进程里并自动刷新。导出配置时，OAuth 条目只包含上游 URL、不含 token，需要在目标 CLI 里重新登录。
 
 ## Composio
 
-在设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。项目密钥来自 Composio 开发者项目，用它连接的账号和网页登录后连接的账号互不相通。应用列表可以用来查看工具和连接或断开账号。网页登录依赖 Composio 的内部 CLI 接口，项目密钥可作为备用方式。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出会跳过 Composio 托管条目。
+在设置页开启 **Composio MCP**、填好服务器名称，然后通过浏览器登录即可；也可以粘贴 `ak_` 开发者项目密钥作为备用方式。
 
-工具调用的参数和结果都会经过 Composio。Composio 保管关联应用的 OAuth token，默认的工具调用日志最长保留一年。付费方案提供零数据保留（ZDR），适用于该功能覆盖的调用内容。For You 免费个人方案标注每月 10,000 次工具调用，额度用完后会受限。网页登录与 Claude.ai、ChatGPT 里的 Composio For You 集成共享已连接账号。浏览 Composio 应用目录时，列表和图标分别加载。对每个尚未缓存的图标，Paseo 守护进程请求 `https://logos.composio.dev/api/<slug>`，只发送应用 slug，请求不带凭据。守护进程在本机把取到的 Logo 画成 PNG，缓存在内存里，再发给客户端显示。图标还在加载，或取不到、画不出来时，客户端显示首字母。[数据处理](https://docs.composio.dev/docs/security/token-custody) · [零数据保留](https://docs.composio.dev/docs/security/zero-data-retention) · [For You 价格](https://composio.dev/pricing/for-you)
+- **应用目录与账号管理：** 登录后可在 **Composio 应用** 里看到置顶的已连接应用，搜索全部目录、查看工具列表，并直接连接、改名或断开关联账号。
+- **浏览器登录与项目密钥的区别：** 浏览器登录依赖 Composio 的内部 CLI 接口，已连接账号与 Claude.ai、ChatGPT 里的 Composio For You 集成互通；`ak_` 项目密钥来自 Composio 开发者项目，用它连接的账号和浏览器登录连接的账号互不相通。你也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出配置会跳过托管的 Composio 条目。
+- **数据流向与额度说明：** 工具调用的参数和结果都会经过 Composio 服务器。Composio 保管关联应用的 OAuth token，默认工具调用日志最长保留一年；付费方案对覆盖的内容提供零数据保留（ZDR）。For You 免费个人方案标注每月 10,000 次工具调用，额度用完后会受限。[数据处理](https://docs.composio.dev/docs/security/token-custody) · [零数据保留](https://docs.composio.dev/docs/security/zero-data-retention) · [For You 价格](https://composio.dev/pricing/for-you)
+- **应用图标加载：** 应用列表和图标分开加载。对尚未缓存的图标，Paseo daemon 会不带任何凭据请求 `https://logos.composio.dev/api/<slug>`（只发应用 slug），在本机画成 PNG 并缓存在内存里再发给客户端；加载中或取不到、画不出来时显示首字母。
+- **登录链接与退出：** 浏览器登录链接在最长 10 分钟内相当于密码，其中的 `cliKey` 可能留在浏览器历史记录里，请勿分享。API key 和 Tool Router 会话网址保存在 daemon 主机的本机凭据文件中。退出 Composio 会删除本机 Composio 凭据，并请求关闭 Tool Router 会话、请求吊销个人密钥（项目密钥在其他地方仍有效）。
 
-网页登录链接在最长十分钟内相当于密码，其中的 `cliKey` 可能留在浏览器历史里，请勿分享。API key 和 Tool Router 会话网址保存在 daemon 主机的凭据文件中。退出 Composio 会删除本机的 Composio 凭据，并请求关闭 Tool Router 会话、请求吊销个人密钥。项目密钥仍然有效。卸载会留下本机凭据文件，卸载前可用 **清除全部凭据** 彻底移除 Composio 凭据和项目用户 ID。
+## 数据与限制
 
-## 数据、重名与限制
-
-- **存储与数据流向：** 服务器清单以及请求头、环境变量里的 token 会以明文存在 daemon 机器的插件设置文件里（`~/.paseo/plugin-settings/mcp-switchboard/`，权限 `600`），启动 agent 时交给对应的 provider，不会写入各 CLI 的原生配置。
-- **OAuth 凭据与本机网关：** OAuth 凭据保存在 daemon 主机的 `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json`（默认 `PASEO_HOME` 为 `~/.paseo`，目录权限 `700`，文件权限 `600`，明文不加密）。agent 通过 `127.0.0.1` 上的本机 HTTP 网关和本地口令访问 MCP，真正的 OAuth token 留在插件进程里并自动刷新。只有点服务器卡片「…」菜单里的 **断开** 或 **清除全部凭据** 才会通知服务方吊销授权（编辑、改名、停用或删除条目都不会自动吊销；不再使用的旧授权会列在 **OAuth 凭据** 区域）。本功能按单用户主机设计，同一系统用户下的进程可以读取凭据文件。卸载插件后该文件会留在磁盘上，卸载前请先点 **清除全部凭据**，或卸载后手动删除。
-- **原生配置同名提示：** 保存时会只读检查 daemon 机器上 Claude Code、Codex 和 Antigravity 的原生配置，遇到同名条目会给出提示。同名时四种已实测的 provider 都只加载一份且不报错，但生效的版本不同：在 `claude`（`~/.claude.json`，含全局和项目级）和 `codex`（`~/.codex/config.toml`）中，插件注入的版本生效；在 `antigravity` 和 `better-paseo-antigravity`（`~/.gemini/config/mcp_config.json`）中，原生配置里的版本生效，插件清单中的同名条目会被悄悄忽略（例如在插件里换了 token，Antigravity 的 agent 仍会用旧值）。保存时的同名提示正是为了避免这种情况，建议同名服务器只留一处。
-- **与 agent 存档或其他插件重名：** 插件看不到 agent 存档里自带的 MCP，也看不到其他插件注入的 MCP；如果与它们重名，Paseo 会让该 agent 启动失败，并在报错中写明双方来源。
-- **连接测试与软件下载：** 测试已保存的 stdio 服务器会在 daemon 主机上运行该命令（最长 60 秒，超时后自动终止该进程及其子进程）。当命令为 `npx`、`uvx`、`bunx`、`pnpm dlx` 或 `docker` 等时，可能从 npm、PyPI 或镜像仓库下载并运行软件包。执行前始终会弹出确认窗，点“取消”不会下载或运行任何东西。
-- **暂不支持：** 旧版 SSE 的 OAuth 和连接测试、写回各 CLI 的原生配置。
+- **设置文件明文存储：** 服务器清单以及请求头、环境变量里填写的 token，都会以明文存在 daemon 主机的 `~/.paseo/plugin-settings/mcp-switchboard/`（权限 `600`），启动 agent 时传给已勾选的 Provider。
+- **凭据文件、单用户假设与卸载残留：** OAuth 和 Composio 凭据以明文 JSON 保存在 daemon 主机的 `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json`（`PASEO_HOME` 默认为 `~/.paseo`，目录权限 `700`，文件权限 `600`）。本插件按单用户主机设计，同一系统用户下的其他进程都可以读取该文件。卸载插件后该文件会留在磁盘上，卸载前请先点 **清除全部凭据**（会一并清除 OAuth 凭据、Composio 凭据及 Composio 项目用户 ID），或卸载后手动删除。
+- **授权吊销时机：** 只有点服务器卡片 `…` 菜单（或 **OAuth 凭据** 区域）里的 **断开**，或点 **清除全部凭据**，插件才会通知服务方吊销 token。编辑、改名、停用或删除服务器条目都不会自动吊销远端授权；不再使用的旧授权会列在 **OAuth 凭据** 区域方便你手动断开。
+- **原生配置重名冲突（只读检查）：** 保存时会只读检查 Claude Code、Codex 和 Antigravity 的原生配置并提示重名。重名时 4 个实测 Provider 都只加载一份且不报错，但生效的版本不同：在 `claude`（`~/.claude.json`，含全局和项目级）和 `codex`（`~/.codex/config.toml`）中，插件注入的版本生效；在 `antigravity` 和 `better-paseo-antigravity`（`~/.gemini/config/mcp_config.json`）中，原生配置里的版本生效，插件里的同名条目会被静默忽略（例如在总控台里换了 token 也不会生效）。建议同名服务器只留一处。
+- **与 agent 存档或其他插件重名：** 总控台看不到单个 agent 存档自带或其他插件注入的 MCP；如果重名，Paseo 会让该 agent 启动失败，并在报错中写明双方来源。
+- **连接测试与软件下载：** 测试已保存的 stdio 服务器会在 daemon 主机上运行该命令（最长 60 秒，超时后自动终止该进程及其子进程）。当命令是 `npx`、`uvx`、`bunx`、`pnpm dlx` 或 `docker` 等时，可能从 npm、PyPI 或镜像仓库下载并运行软件。运行前一定会弹出确认窗，点「取消」不会下载或运行任何东西。
+- **版本与 Provider 要求：** 需要 Paseo 0.18.2 或更高版本。请只勾选支持 MCP 的 Provider，勾选不支持 MCP 的 Provider 会导致对应的 agent 启动失败。
+- **暂不支持：** 旧版 SSE 的 OAuth 登录和连接测试、写回各 CLI 的原生配置文件。

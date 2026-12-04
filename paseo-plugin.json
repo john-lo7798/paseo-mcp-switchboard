@@ -1,18 +1,24 @@
 {
   "id": "mcp-switchboard",
   "name": "MCP Switchboard",
-  "description": "Manage one MCP server list for your Paseo agents on each host.",
+  "description": "Unified MCP manager for Paseo agents: OAuth sign-in, Composio integration, no CLI config edits.",
   "translations": {
     "zh-CN": {
       "name": "MCP 总控台",
-      "description": "在每台 Paseo 主机上为 agent 集中管理一份 MCP 服务器清单。"
+      "description": "统一管理 MCP，支持 OAuth 登录与 Composio 集成，不改各 CLI 原生配置。"
     }
   },
   "icon": "assets/icon.png",
   "media": [
     "assets/settings-servers.png",
+    "assets/providers-dialog.png",
+    "assets/server-editor-oauth.png",
+    "assets/composio-account.png",
     "assets/composio-apps.png",
-    "assets/composio-app-details.png"
+    "assets/composio-app-details.png",
+    "assets/phone-servers.png",
+    "assets/phone-providers.png",
+    "assets/phone-composio-apps.png"
   ],
   "requirements": {
     "paseo": ">=0.18.2"
