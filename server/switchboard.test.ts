@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  COMPOSIO_SERVER_ID,
   DEFAULT_PROVIDERS,
   parseImport,
   selectInjection,
@@ -151,8 +152,28 @@ test("wrapped imports validate each entry even when names match MCP config field
 const entry: ServerEntry = { id: "Example_1-a", name: "Example_1-a", enabled: true, config: { type: "stdio", command: "example" } };
 
 test("provides host defaults and accepts a valid name", () => {
-  assert.deepEqual(switchboardSettings.schema.parse({}), { providers: DEFAULT_PROVIDERS, servers: [] });
+  assert.deepEqual(switchboardSettings.schema.parse({}), { providers: DEFAULT_PROVIDERS, servers: [], profiles: [] });
   assert.deepEqual(switchboardSettings.schema.parse({ servers: [entry] }).servers, [entry]);
+});
+
+test("profiles trim names, preserve deleted server ids, and validate ids and names", () => {
+  const profile = { id: "my_Profile-1", name: "  My profile  ", disabled: ["deleted", "composio", COMPOSIO_SERVER_ID] };
+  const { schema } = switchboardSettings;
+  assert.deepEqual(schema.parse({ profiles: [profile] }).profiles, [{ ...profile, name: "My profile" }]);
+  assert.equal(schema.safeParse({ profiles: [{ ...profile, name: "x".repeat(40) }] }).success, true);
+  for (const invalid of [
+    [{ ...profile, id: "invalid/id" }],
+    [{ ...profile, id: COMPOSIO_SERVER_ID }],
+    [{ ...profile, name: "  " }],
+    [{ ...profile, name: "x".repeat(41) }],
+    [{ ...profile, disabled: ["invalid/id"] }],
+    [{ ...profile, disabled: [":other"] }],
+    [profile, { ...profile, name: "Other" }],
+    [profile, { ...profile, id: "other", name: "MY PROFILE" }],
+  ]) {
+    assert.equal(schema.safeParse({ profiles: invalid }).success, false);
+  }
+  assert.equal(schema.safeParse({ servers: [{ ...entry, id: COMPOSIO_SERVER_ID }] }).success, false);
 });
 
 test("settings reject empty, reserved, invalid and duplicate server names", () => {

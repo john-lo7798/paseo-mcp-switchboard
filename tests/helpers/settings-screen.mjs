@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, mock } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, createElement, useEffect } from "react";
+import { act, createElement, useEffect, useState } from "react";
 import { create } from "react-test-renderer";
 import { switchboardSettings } from "../../shared/switchboard.ts";
 
@@ -27,6 +27,7 @@ beforeEach(() => {
     prepared: [],
     dimensions: { width: 1024, height: 900 },
     clearCalls: 0,
+    dismissModal: null,
   };
   mocks.oauthRead = async () => mocks.oauthStatus;
   mocks.openExternalImpl = async (url) => { mocks.openedAuthorizationUrls.push(url); };
@@ -88,8 +89,27 @@ const composioDefaults = {
 
 const paseo = { providers: { listAvailable: async () => ({ providers: [] }) } };
 const passthrough = ({ children }) => children;
+function MockModal({ open, icon, children, onOpenChange, ...props }) {
+  const [unmountedByHost, setUnmountedByHost] = useState(false);
+  useEffect(() => {
+    if (!open) setUnmountedByHost(false);
+  }, [open]);
+  useEffect(() => {
+    if (!open || !state) return;
+    const dismiss = async () => {
+      await act(async () => { setUnmountedByHost(true); });
+      await act(async () => { onOpenChange?.(false); });
+    };
+    state.dismissModal = dismiss;
+    return () => {
+      if (state.dismissModal === dismiss) state.dismissModal = null;
+    };
+  }, [open, onOpenChange]);
+  if (!open) return null;
+  return createElement("Modal", { ...props, open, icon, onOpenChange }, unmountedByHost ? null : icon, unmountedByHost ? null : children);
+}
 const modal = Object.assign(
-  ({ open, icon, children, ...props }) => open ? createElement("Modal", { ...props, open, icon }, icon, children) : null,
+  MockModal,
   { Content: "ModalContent" },
 );
 
@@ -145,7 +165,7 @@ mock.module("react-native", { namedExports: {
 const { SwitchboardScreen } = await import("../../client/settings-screen.tsx");
 export const { messages } = await import("../../client/messages.ts");
 
-export function mountScreen(t, { compact = false, dimensions, saveImpl } = {}) {
+export function mountScreen(t, { compact = false, dimensions, saveImpl, theme = { colors: {} } } = {}) {
   const testState = state;
   if (dimensions) testState.dimensions = dimensions;
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
@@ -164,7 +184,7 @@ export function mountScreen(t, { compact = false, dimensions, saveImpl } = {}) {
   const tree = (id) => createElement(QueryClientProvider, { client: queryClient }, createElement(SwitchboardScreen, {
     host: { id, label: id },
     layout: { compact, platform: "web" },
-    theme: { colors: {} },
+    theme,
   }));
   let rendered;
   const render = async (settings, id = "first") => {
@@ -200,7 +220,11 @@ export function mountScreen(t, { compact = false, dimensions, saveImpl } = {}) {
     await act(async () => find("SettingsSwitch", { label: "claude" }).props.onValueChange(false));
   };
   const refreshOAuth = () => act(async () => { await queryClient.invalidateQueries({ queryKey: ["switchboard", "first", "oauth-status"] }); });
-  return { mocks: testState, save, reload, ready, render, unmount, find, findAll, press, text, waitFor, waitForText, toggleClaudeOff, refreshOAuth };
+  const dismissModal = async () => {
+    assert.equal(typeof testState.dismissModal, "function", "Expected an open Modal to dismiss");
+    await testState.dismissModal();
+  };
+  return { mocks: testState, save, reload, ready, render, unmount, find, findAll, press, text, waitFor, waitForText, toggleClaudeOff, refreshOAuth, dismissModal };
 }
 
 export function captureComposioPoll(t) {

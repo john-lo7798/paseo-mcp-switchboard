@@ -1,9 +1,25 @@
-import { type PluginComposerItemProps, useTranslation } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useState } from "react";
+import { type PluginComposerItemProps, useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View } from "react-native";
+import { COMPOSIO_SERVER_ID, type SessionMcpEntry } from "../shared/session-mcp-contracts.ts";
+import { type Profile, switchboardSettings } from "../shared/switchboard.ts";
 import { messages } from "./messages";
-import { isAbnormalSkip, sortSessionMcpEntries } from "./session-mcp-lists";
+import {
+  buildProfileDisabledForDraftUpdate,
+  countMissingServers,
+  createProfileId,
+  effectiveProfileDisabled,
+  findMatchedProfile,
+  profileSnapshot,
+  sameIdSet,
+  validateProfileName,
+} from "./profiles";
+import {
+  isAbnormalSkip,
+  sortDraftSessionMcpEntries,
+  sortSessionMcpEntries,
+} from "./session-mcp-lists";
 import { SessionMcpPopover } from "./session-mcp-popover";
 import { type DisplayMode, useSessionMcp } from "./use-session-mcp";
 
@@ -19,10 +35,35 @@ export function SessionMcpComposerItem({
   onOpenSettings,
 }: PluginComposerItemProps & { onOpenSettings: () => void }) {
   const { t } = useTranslation(messages);
-  const { data, loading, error, refresh, provider, isRunningSession } = useSessionMcp({ hostId: host.id });
+  const toast = useToast();
+  const settings = useSettings(switchboardSettings);
+  const {
+    data,
+    loading,
+    error,
+    refresh,
+    retry,
+    provider,
+    isRunningSession,
+    sessionDisabled,
+    metadataLocked,
+    setSessionDisabled,
+    clearMetadataLocked,
+  } = useSessionMcp({ hostId: host.id });
 
   const [open, setOpen] = useState(false);
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [appliedProfileSnapshot, setAppliedProfileSnapshot] = useState<Profile | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const savingProfileRef = useRef(false);
+
+  useEffect(() => {
+    if (isRunningSession) {
+      setSelectedProfileId(null);
+      setAppliedProfileSnapshot(null);
+    }
+  }, [isRunningSession]);
 
   const closeModal = useCallback(() => {
     setOpen(false);
@@ -33,6 +74,7 @@ export function SessionMcpComposerItem({
       setOpen(false);
       return;
     }
+    clearMetadataLocked();
     setOpen(true);
     refresh();
   };
@@ -48,22 +90,224 @@ export function SessionMcpComposerItem({
   const record = data?.record ?? null;
   const preview = data?.preview ?? null;
   const activeSnapshot = record ?? preview;
-  const effectiveProvider = record?.provider ?? preview?.provider ?? provider;
   const mode: DisplayMode = record !== null
     ? "exact"
     : preview !== null
       ? (isRunningSession ? "estimated" : "draft")
       : "unknownProvider";
+  const effectiveProvider = mode === "draft"
+    ? (provider ?? preview?.provider)
+    : (record?.provider ?? preview?.provider ?? provider);
+  const staleDraftPreview = mode === "draft" && Boolean(provider && preview && preview.provider !== provider);
 
-  const entries = activeSnapshot ? sortSessionMcpEntries(activeSnapshot.entries) : [];
+  const settingsReady = settings.status === "ready";
+  const profiles = settingsReady ? settings.values.profiles : [];
+  const settingsUnavailable = activeSnapshot?.reason === "settingsUnavailable";
+  const providerDisabled = mode === "draft" && settingsReady && effectiveProvider
+    ? !settings.values.providers.includes(effectiveProvider)
+    : activeSnapshot?.reason === "providerDisabled";
+  const botSession = activeSnapshot?.reason === "botSession";
+  const editable = mode === "draft" && settingsReady && !staleDraftPreview && !providerDisabled && !settingsUnavailable && !botSession;
+
+  const rawEntries = activeSnapshot?.entries ?? [];
+  const existingServerIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (settingsReady) {
+      for (const server of settings.values.servers) ids.add(server.id);
+      if (settings.values.composio) ids.add(COMPOSIO_SERVER_ID);
+    }
+    return ids;
+  }, [settingsReady, settingsReady ? settings.values : null]);
+
+  const toggleableIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!editable || !settingsReady) return ids;
+    for (const server of settings.values.servers) {
+      if (server.enabled) ids.add(server.id);
+    }
+    if (settings.values.composio?.enabled) ids.add(COMPOSIO_SERVER_ID);
+    return ids;
+  }, [editable, settingsReady, settingsReady ? settings.values : null]);
+
+  const sessionDisabledSet = useMemo(() => new Set(sessionDisabled), [sessionDisabled]);
+  const projectedEntries = useMemo(() => {
+    if (mode === "draft" && providerDisabled) {
+      return rawEntries.map((entry): SessionMcpEntry => ({
+        id: entry.id,
+        name: entry.name,
+        kind: entry.kind,
+        status: "skipped",
+        reason: "providerDisabled",
+      }));
+    }
+    if (!editable) return rawEntries;
+    return rawEntries.map((entry): SessionMcpEntry => {
+      if (!toggleableIds.has(entry.id)) {
+        return existingServerIds.has(entry.id) && entry.reason === "sessionDisabled"
+          ? { ...entry, status: "skipped", reason: "entryDisabled" }
+          : entry;
+      }
+      return sessionDisabledSet.has(entry.id)
+        ? { ...entry, status: "skipped", reason: "sessionDisabled" }
+        : entry;
+    });
+  }, [mode, providerDisabled, editable, rawEntries, toggleableIds, existingServerIds, sessionDisabledSet]);
+
+  const entries = useMemo(
+    () => editable
+      ? sortDraftSessionMcpEntries(projectedEntries, toggleableIds)
+      : sortSessionMcpEntries(projectedEntries),
+    [editable, projectedEntries, toggleableIds],
+  );
+
+  const toggleableTotal = toggleableIds.size;
   const injectedCount = entries.filter((entry) => entry.status === "injected").length;
   const skippedCount = entries.length - injectedCount;
+  const currentDisabled = useMemo(
+    () => sessionDisabled.filter((id) => toggleableIds.has(id)),
+    [sessionDisabled, toggleableIds],
+  );
+  const sessionDisabledCount = editable
+    ? currentDisabled.length
+    : entries.filter((entry) => entry.reason === "sessionDisabled").length;
+  const switchOnCount = Math.max(0, toggleableTotal - sessionDisabledCount);
   const abnormalSkipCount = entries.filter(isAbnormalSkip).length;
-  const settingsUnavailable = activeSnapshot?.reason === "settingsUnavailable";
-  const providerDisabled = activeSnapshot?.reason === "providerDisabled";
-  const changedSinceOpen = mode === "exact" && Boolean(data?.changedSinceOpen);
-  const showWarningDot = !error && !isInitialLoading && !settingsUnavailable && (abnormalSkipCount > 0 || changedSinceOpen);
+  const changedSinceOpen = mode === "exact" && !botSession && Boolean(data?.changedSinceOpen);
+  const showWarningDot = !error && !isInitialLoading && !settingsUnavailable && !botSession && (abnormalSkipCount > 0 || changedSinceOpen);
   const showDangerDot = error || (!isInitialLoading && settingsUnavailable);
+  const hasDraftExclusions = mode === "draft" && !providerDisabled && !settingsUnavailable && !botSession && sessionDisabledCount > 0 && toggleableTotal > 0;
+
+  const matchedProfile = useMemo(
+    () => editable ? findMatchedProfile(currentDisabled, profiles, toggleableIds, selectedProfileId) : null,
+    [editable, currentDisabled, profiles, toggleableIds, selectedProfileId],
+  );
+  const matchedProfileMissingCount = matchedProfile ? countMissingServers(matchedProfile, existingServerIds) : 0;
+  const matchedProfileAllMissing = Boolean(
+    matchedProfile && matchedProfile.disabled.length > 0 && matchedProfileMissingCount === matchedProfile.disabled.length,
+  );
+  const currentAppliedProfile = useMemo(
+    () => editable && appliedProfileSnapshot
+      ? (profiles.find((profile) => profile.id === appliedProfileSnapshot.id) ?? null)
+      : null,
+    [editable, appliedProfileSnapshot, profiles],
+  );
+  const canUpdateAppliedProfile = Boolean(
+    currentAppliedProfile
+      && appliedProfileSnapshot
+      && !sameIdSet(effectiveProfileDisabled(appliedProfileSnapshot, toggleableIds), currentDisabled),
+  );
+  const appliedProfileMissingCount = currentAppliedProfile
+    ? countMissingServers(currentAppliedProfile, existingServerIds)
+    : 0;
+
+  const handleToggleEntry = useCallback((id: string, enabled: boolean) => {
+    if (!editable || metadataLocked) return;
+    setSelectedProfileId(null);
+    const nextDisabled = enabled
+      ? sessionDisabled.filter((item) => item !== id)
+      : sessionDisabled.includes(id)
+        ? sessionDisabled
+        : [...sessionDisabled, id];
+    void setSessionDisabled(nextDisabled);
+  }, [editable, metadataLocked, sessionDisabled, setSessionDisabled]);
+
+  const handleApplyAllOn = useCallback(() => {
+    if (!editable || metadataLocked) return;
+    setSelectedProfileId(null);
+    setAppliedProfileSnapshot(null);
+    void setSessionDisabled([]);
+  }, [editable, metadataLocked, setSessionDisabled]);
+
+  const handleApplyProfile = useCallback((profile: Profile) => {
+    if (!editable || metadataLocked) return;
+    const nextDisabled = effectiveProfileDisabled(profile, existingServerIds);
+    const snapshot: Profile = { id: profile.id, name: profile.name, disabled: [...profile.disabled] };
+    void setSessionDisabled(nextDisabled).then((ok) => {
+      if (ok) {
+        setSelectedProfileId(profile.id);
+        setAppliedProfileSnapshot(snapshot);
+      }
+    });
+  }, [editable, metadataLocked, existingServerIds, setSessionDisabled]);
+
+  const handleSaveProfile = useCallback(async (name: string) => {
+    if (settings.status !== "ready" || savingProfileRef.current || settings.saving) {
+      return "dialogSaveError" as const;
+    }
+    const validationError = validateProfileName(name, settings.values.profiles);
+    if (validationError) return validationError;
+    const latestToggleableIds = new Set<string>();
+    for (const server of settings.values.servers) {
+      if (server.enabled) latestToggleableIds.add(server.id);
+    }
+    if (settings.values.composio?.enabled) latestToggleableIds.add(COMPOSIO_SERVER_ID);
+    const effectiveDisabled = sessionDisabled.filter((id) => latestToggleableIds.has(id));
+    if (
+      effectiveDisabled.length === 0
+      || findMatchedProfile(effectiveDisabled, settings.values.profiles, latestToggleableIds) !== null
+    ) {
+      return "dialogSaveError" as const;
+    }
+    const existingIds = new Set(settings.values.profiles.map((profile) => profile.id));
+    const id = createProfileId(existingIds);
+    const trimmed = name.trim();
+    const created: Profile = { id, name: trimmed, disabled: effectiveDisabled };
+    const nextProfiles: Profile[] = [...settings.values.profiles, created];
+    savingProfileRef.current = true;
+    setSavingProfile(true);
+    try {
+      const saved = await settings.save({ ...settings.values, profiles: nextProfiles }, settings.revision);
+      if (saved) {
+        setSelectedProfileId(id);
+        setAppliedProfileSnapshot(created);
+        toast.show(t("sessionProfileSaved"), { variant: "success" });
+        return undefined;
+      }
+      return "dialogSaveError" as const;
+    } catch {
+      return "dialogSaveError" as const;
+    } finally {
+      savingProfileRef.current = false;
+      setSavingProfile(false);
+    }
+  }, [settings, sessionDisabled, toast, t]);
+
+  const handleUpdateProfile = useCallback(async (original: Profile) => {
+    if (settings.status !== "ready" || savingProfileRef.current || settings.saving) {
+      return "dialogSaveError" as const;
+    }
+    const current = settings.values.profiles.find((profile) => profile.id === original.id);
+    if (!current || profileSnapshot(current) !== profileSnapshot(original)) {
+      return "sessionProfileUpdateConflict" as const;
+    }
+    const nextDisabled = buildProfileDisabledForDraftUpdate(
+      current,
+      existingServerIds,
+      toggleableIds,
+      currentDisabled,
+    );
+    const updated: Profile = { ...current, disabled: nextDisabled };
+    const nextProfiles = settings.values.profiles.map((profile) =>
+      profile.id === current.id ? updated : profile,
+    );
+    savingProfileRef.current = true;
+    setSavingProfile(true);
+    try {
+      const saved = await settings.save({ ...settings.values, profiles: nextProfiles }, settings.revision);
+      if (saved) {
+        setSelectedProfileId(current.id);
+        setAppliedProfileSnapshot(updated);
+        toast.show(t("profileUpdated", { name: current.name }), { variant: "success" });
+        return undefined;
+      }
+      return "dialogSaveError" as const;
+    } catch {
+      return "dialogSaveError" as const;
+    } finally {
+      savingProfileRef.current = false;
+      setSavingProfile(false);
+    }
+  }, [settings, existingServerIds, toggleableIds, currentDisabled, toast, t]);
 
   let chipCountText = "";
   let sheetStatusText = t("sessionSheetLoading");
@@ -80,6 +324,10 @@ export function SessionMcpComposerItem({
     chipCountText = "0";
     sheetStatusText = t("sessionSheetUnavailable");
     chipA11yLabel = t("composerChipA11yError");
+  } else if (botSession) {
+    chipCountText = "–";
+    sheetStatusText = t("sessionSheetBotSession");
+    chipA11yLabel = t("composerChipA11yBotSession");
   } else if (providerDisabled) {
     chipCountText = "0";
     sheetStatusText = t("sessionSheetProviderOff");
@@ -93,9 +341,19 @@ export function SessionMcpComposerItem({
     sheetStatusText = t("sessionSheetEstimated", { count: injectedCount });
     chipA11yLabel = t("composerChipA11yEstimated", { count: injectedCount });
   } else if (mode === "draft") {
-    chipCountText = String(injectedCount);
-    sheetStatusText = t("sessionCountWillInject", { count: injectedCount });
-    chipA11yLabel = t("composerChipA11yDraft", { count: injectedCount });
+    if (hasDraftExclusions) {
+      chipCountText = `${switchOnCount}/${toggleableTotal}`;
+      sheetStatusText = switchOnCount === 0
+        ? t("sessionSheetDraftAllOff")
+        : t("sessionSheetDraftPartial", { on: switchOnCount, off: sessionDisabledCount });
+      chipA11yLabel = switchOnCount === 0
+        ? t("composerChipA11yDraftAllOff", { total: toggleableTotal })
+        : t("composerChipA11yDraftPartial", { on: switchOnCount, total: toggleableTotal, off: sessionDisabledCount });
+    } else {
+      chipCountText = String(injectedCount);
+      sheetStatusText = t("sessionCountWillInject", { count: injectedCount });
+      chipA11yLabel = t("composerChipA11yDraft", { count: injectedCount });
+    }
   } else {
     chipCountText = String(injectedCount);
     sheetStatusText = t("sessionCountInjected", { count: injectedCount });
@@ -108,38 +366,42 @@ export function SessionMcpComposerItem({
 
   const chipTextColor = error
     ? colors.statusDanger
-    : open || showWarningDot
+    : open || showWarningDot || hasDraftExclusions
       ? colors.foreground
       : colors.foregroundMuted;
 
   const sheetValueColor = error
     ? colors.statusDanger
-    : showWarningDot
+    : showWarningDot || hasDraftExclusions
       ? colors.foreground
       : colors.foregroundMuted;
 
-  const subtitle = providerDisabled && effectiveProvider
-    ? t("sessionSubtitleProviderOff", { provider: effectiveProvider })
-    : mode === "unknownProvider" || !effectiveProvider
-      ? t("sessionSubtitleUnknownProvider")
-      : mode === "exact"
-        ? t("sessionSubtitleExact", { provider: effectiveProvider })
-        : mode === "estimated"
-          ? t("sessionSubtitleEstimated", { provider: effectiveProvider })
-          : t("sessionSubtitleDraft", { provider: effectiveProvider });
+  const subtitle = botSession
+    ? (effectiveProvider ? t("sessionSubtitleBotSession", { provider: effectiveProvider }) : t("sessionSubtitleBotSessionNoProvider"))
+    : providerDisabled && effectiveProvider
+      ? t("sessionSubtitleProviderOff", { provider: effectiveProvider })
+      : mode === "unknownProvider" || !effectiveProvider
+        ? t("sessionSubtitleUnknownProvider")
+        : mode === "exact"
+          ? t("sessionSubtitleExact", { provider: effectiveProvider })
+          : mode === "estimated"
+            ? t("sessionSubtitleEstimated", { provider: effectiveProvider })
+            : t("sessionSubtitleDraft", { provider: effectiveProvider });
 
   let banner: { tone: "neutral" | "warning" | "danger"; text: string; alert?: boolean } | null = null;
   if (!error && !isInitialLoading) {
     if (settingsUnavailable) {
       banner = { tone: "danger", text: t("sessionBannerSettingsError"), alert: true };
+    } else if (botSession) {
+      banner = { tone: "neutral", text: t("sessionBannerBotSession") };
+    } else if (metadataLocked && mode === "draft") {
+      banner = { tone: "warning", text: t("sessionBannerLocked"), alert: true };
     } else if (changedSinceOpen) {
       banner = { tone: "warning", text: t("sessionBannerDrift"), alert: true };
     } else if (providerDisabled && effectiveProvider) {
       banner = { tone: "warning", text: t("sessionBannerProviderOff", { provider: effectiveProvider }) };
     } else if (mode === "estimated") {
       banner = { tone: "neutral", text: t("sessionBannerEstimated") };
-    } else if (mode === "draft") {
-      banner = { tone: "neutral", text: t("sessionBannerDraft") };
     } else if (mode === "unknownProvider") {
       banner = { tone: "neutral", text: t("sessionBannerUnknownProvider") };
     }
@@ -217,7 +479,7 @@ export function SessionMcpComposerItem({
             backgroundColor: open || pressed ? colors.surface2 : "transparent",
             borderWidth: open ? 1 : 0,
             borderColor: colors.border,
-            opacity: providerDisabled && !open ? 0.65 : 1,
+            opacity: (providerDisabled || botSession) && !open ? 0.65 : 1,
           })}
         >
           <Icon name="Cable" size={14} color={chipTextColor} />
@@ -236,6 +498,7 @@ export function SessionMcpComposerItem({
       <SessionMcpPopover
         theme={theme}
         compact={layout.compact}
+        inSheet={inSheet}
         open={open}
         mode={mode}
         subtitle={subtitle}
@@ -245,11 +508,32 @@ export function SessionMcpComposerItem({
         entries={entries}
         injectedCount={injectedCount}
         skippedCount={skippedCount}
+        sessionDisabledCount={sessionDisabledCount}
+        toggleableTotal={toggleableTotal}
         settingsUnavailable={settingsUnavailable}
+        botSession={botSession}
+        editable={editable}
+        locked={metadataLocked}
+        toggleableIds={toggleableIds}
+        sessionDisabledIds={sessionDisabledSet}
+        profiles={profiles}
+        matchedProfile={matchedProfile}
+        matchedProfileMissingCount={matchedProfileMissingCount}
+        matchedProfileAllMissing={matchedProfileAllMissing}
+        appliedProfile={appliedProfileSnapshot}
+        canUpdateAppliedProfile={canUpdateAppliedProfile}
+        appliedProfileMissingCount={appliedProfileMissingCount}
+        canSaveProfile={settingsReady}
+        savingProfile={savingProfile || settings.saving}
         native={data?.native ?? EMPTY_NATIVE}
         onClose={closeModal}
-        onRetry={refresh}
+        onRetry={retry}
         onOpenSettings={onOpenSettings}
+        onToggleEntry={handleToggleEntry}
+        onApplyAllOn={handleApplyAllOn}
+        onApplyProfile={handleApplyProfile}
+        onSaveProfile={handleSaveProfile}
+        onUpdateProfile={handleUpdateProfile}
       />
     </View>
   );

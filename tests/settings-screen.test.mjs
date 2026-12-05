@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act } from "react";
 import { testSubscription } from "../shared/connection-contracts.ts";
+import { COMPOSIO_SERVER_ID } from "../shared/session-mcp-contracts.ts";
 import { emptyOAuthStatus, mountScreen } from "./helpers/settings-screen.mjs";
 
 test("failed background settings reads retain open editor input and save against the latest revision", async (t) => {
@@ -39,6 +40,7 @@ test("failed background settings reads retain open editor input and save against
     {
       servers: [{ id, name: "typed-name", enabled: true, config: { type: "stdio", command: "npx" } }],
       providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"],
+      profiles: [],
     },
     "newer",
   ]);
@@ -58,7 +60,7 @@ test("saving succeeds immediately and names the native config sources the RPC co
   await screen.toggleClaudeOff();
   assert.equal(screen.save.mock.callCount(), 1);
   assert.deepEqual(screen.save.mock.calls[0]?.arguments, [
-    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"] },
+    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [] },
     "initial",
   ]);
   await screen.waitForText("nativeSourcesUnreadable ~/.claude.json");
@@ -345,7 +347,7 @@ test("deleting a server via the overflow menu requires confirmation before savin
   await screen.press("remove");
   assert.equal(screen.save.mock.callCount(), 1);
   assert.deepEqual(screen.save.mock.calls[0].arguments, [
-    { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"] },
+    { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"], profiles: [] },
     "rev-1",
   ]);
   assert.equal(Boolean(screen.text("removeConfirmBody")), false);
@@ -582,7 +584,7 @@ test("provider summary lists active providers and opens a scrollable modal that 
   assert.equal(screen.save.mock.callCount(), 1);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
   assert.deepEqual(screen.save.mock.calls[0].arguments, [
-    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"] },
+    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [] },
     "rev-1",
   ]);
   await screen.press("close");
@@ -716,4 +718,534 @@ test("provider summary matches provider list order and stacks cleanly without ov
   assert.equal(chipsContainer.props.style.width, "100%");
   const chipLabels = chipsContainer.findAllByType("Text").map(({ props }) => props.children);
   assert.deepEqual(chipLabels, ["claude", "better-paseo-antigravity"]);
+});
+
+test("settings screen shows empty state when no profiles exist", async (t) => {
+  const screen = mountScreen(t);
+  await screen.render(screen.ready("rev-1", { servers: [], profiles: [] }));
+  assert.equal(Boolean(screen.text("profilesEmpty")), true);
+});
+
+test("settings screen lists profiles, flags deleted servers, and renames via SDK Modal with validation and conflict detection", async (t) => {
+  const screen = mountScreen(t);
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const profiles = [
+    { id: "prf-1", name: "Coding", disabled: ["srv-2"] },
+    { id: "prf-2", name: "Light", disabled: ["srv-2", "srv-deleted"] },
+  ];
+  await screen.render(screen.ready("rev-1", { servers, profiles }));
+
+  assert.equal(Boolean(screen.text("Coding")), true);
+  assert.equal(Boolean(screen.text("Light")), true);
+  assert.equal(Boolean(screen.text("profileMissingOne")), true);
+
+  // Open Rename modal for Coding
+  const renameButtons = screen.findAll("Pressable", { accessibilityLabel: "renameNamed" });
+  assert.equal(renameButtons.length, 2);
+  await act(async () => renameButtons[0].props.onPress());
+
+  const modal = screen.find("Modal", { title: "renameProfile" });
+  assert.equal(Boolean(modal), true);
+  const input = modal.findAllByType("TextInput")[0];
+  assert.equal(input?.props.value, "Coding");
+
+  // Empty name rejected
+  await act(async () => input.props.onChangeText("   "));
+  await screen.press("save");
+  assert.equal(Boolean(screen.text("profileNameEmpty")), true);
+  assert.equal(screen.save.mock.callCount(), 0);
+
+  // Case-insensitive duplicate rejected
+  await act(async () => input.props.onChangeText("light"));
+  await screen.press("save");
+  assert.equal(Boolean(screen.text("profileNameDuplicate")), true);
+  assert.equal(screen.save.mock.callCount(), 0);
+
+  // Over 40 characters rejected
+  await act(async () => input.props.onChangeText("x".repeat(41)));
+  await screen.press("save");
+  assert.equal(Boolean(screen.text("profileNameTooLong")), true);
+  assert.equal(screen.save.mock.callCount(), 0);
+
+  // Valid rename saves only profiles and preserves servers & providers
+  await act(async () => input.props.onChangeText("  Backend  "));
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  const [savedValues, savedRevision] = screen.save.mock.calls[0].arguments;
+  assert.equal(savedRevision, "rev-1");
+  assert.deepEqual(savedValues.servers, servers);
+  assert.deepEqual(savedValues.profiles, [
+    { id: "prf-1", name: "Backend", disabled: ["srv-2"] },
+    { id: "prf-2", name: "Light", disabled: ["srv-2", "srv-deleted"] },
+  ]);
+  assert.equal(Boolean(screen.find("Modal", { title: "renameProfile" })), false);
+
+  // Concurrent modification conflict blocks rename and keeps input
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "renameNamed" })[0].props.onPress());
+  await screen.render(screen.ready("rev-2", {
+    servers,
+    profiles: [
+      { id: "prf-1", name: "RenamedElsewhere", disabled: ["srv-2"] },
+      { id: "prf-2", name: "Light", disabled: ["srv-2", "srv-deleted"] },
+    ],
+  }));
+  const conflictInput = screen.find("Modal", { title: "renameProfile" }).findAllByType("TextInput")[0];
+  await act(async () => conflictInput.props.onChangeText("MyDraft"));
+  await screen.press("save");
+  assert.equal(Boolean(screen.text("profileEditConflict")), true);
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.equal(screen.find("Modal", { title: "renameProfile" }).findAllByType("TextInput")[0]?.props.value, "MyDraft");
+});
+
+test("settings screen deletes a profile only after ConfirmModal confirmation and guards against conflicts", async (t) => {
+  const screen = mountScreen(t);
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const profiles = [
+    { id: "prf-1", name: "Coding", disabled: ["srv-1"] },
+    { id: "prf-2", name: "EmptyOnly", disabled: ["srv-gone"] },
+  ];
+  await screen.render(screen.ready("rev-1", { servers, profiles }));
+  assert.equal(Boolean(screen.text("profileAllMissing")), true);
+
+  // Click Delete on Coding -> ConfirmModal opens; cancel does not save
+  const deleteButtons = screen.findAll("Pressable", { accessibilityLabel: "removeNamed" });
+  assert.equal(deleteButtons.length, 2);
+  await act(async () => deleteButtons[0].props.onPress());
+  const confirmModal = screen.find("Modal", { title: "removeNamed" });
+  assert.equal(Boolean(confirmModal), true);
+  assert.equal(Boolean(screen.text("profileDeleteConfirmBody")), true);
+
+  await screen.press("cancel");
+  assert.equal(screen.save.mock.callCount(), 0);
+  assert.equal(Boolean(screen.find("Modal", { title: "removeNamed" })), false);
+
+  // Confirm deletion -> saves remaining profiles while preserving servers
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "removeNamed" })[0].props.onPress());
+  await screen.press("remove");
+  assert.equal(screen.save.mock.callCount(), 1);
+  const [savedValues, savedRevision] = screen.save.mock.calls[0].arguments;
+  assert.equal(savedRevision, "rev-1");
+  assert.deepEqual(savedValues.servers, servers);
+  assert.deepEqual(savedValues.profiles, [{ id: "prf-2", name: "EmptyOnly", disabled: ["srv-gone"] }]);
+  assert.equal(Boolean(screen.find("Modal", { title: "removeNamed" })), false);
+});
+
+test("profile edit switches preserves read-only globally disabled entries, cleans deleted IDs, and handles composio", async (t) => {
+  const screen = mountScreen(t);
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "http", url: "https://notion.test/mcp" }, auth: "oauth" },
+    { id: "srv-off-kept", name: "slack", enabled: false, config: { type: "stdio", command: "npx" } },
+    { id: "srv-off-open", name: "jira", enabled: false, config: { type: "stdio", command: "npx" } },
+  ];
+  const composio = { name: "composio", enabled: true };
+  const profiles = [
+    { id: "prf-1", name: "Coding", disabled: ["srv-2", "srv-off-kept", "srv-deleted-1"] },
+    { id: "prf-2", name: "StaleOnly", disabled: ["srv-deleted-a", "srv-deleted-b"] },
+  ];
+  await screen.render(screen.ready("rev-1", { servers, composio, profiles }));
+
+  // Open Edit switches for Coding
+  const editButtons = screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" });
+  assert.equal(editButtons.length, 2);
+  await act(async () => editButtons[0].props.onPress());
+
+  assert.equal(Boolean(screen.find("Modal", { title: "editProfileSwitchesTitle" })), true);
+  assert.equal(Boolean(screen.text("profileEditMissingOne")), true);
+  // Fewer than 8 servers -> no search box
+  assert.equal(Boolean(screen.find("TextInput", { testID: "profile-switches-search" })), false);
+
+  // Globally disabled servers are read-only and keep their original profile on/off state
+  const slackSwitch = screen.find("Pressable", { testID: "profile-switch-srv-off-kept" });
+  const jiraSwitch = screen.find("Pressable", { testID: "profile-switch-srv-off-open" });
+  const composioSwitch = screen.find("Pressable", { testID: `profile-switch-${COMPOSIO_SERVER_ID}` });
+  assert.equal(slackSwitch?.props.disabled, true);
+  assert.equal(slackSwitch?.props.accessibilityState?.checked, false);
+  assert.equal(jiraSwitch?.props.disabled, true);
+  assert.equal(jiraSwitch?.props.accessibilityState?.checked, true);
+  assert.equal(composioSwitch?.props.disabled, false);
+  assert.equal(composioSwitch?.props.accessibilityState?.checked, true);
+  assert.equal(Boolean(screen.text("profileSwitchGloballyOffHint")), true);
+  assert.equal(Boolean(screen.text("profileSwitchGloballyAndProfileOffHint")), true);
+
+  // Toggle github off and composio off, toggle notion on
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-1" }).props.onPress());
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-2" }).props.onPress());
+  await act(async () => screen.find("Pressable", { testID: `profile-switch-${COMPOSIO_SERVER_ID}` }).props.onPress());
+
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  const [savedValues, savedRev] = screen.save.mock.calls[0].arguments;
+  assert.equal(savedRev, "rev-1");
+  // srv-off-kept preserved as disabled, srv-off-open preserved as enabled, deleted ID removed, composio added via COMPOSIO_SERVER_ID
+  assert.deepEqual(savedValues.profiles[0].disabled, ["srv-1", "srv-off-kept", COMPOSIO_SERVER_ID]);
+  assert.equal(Boolean(screen.find("Modal", { title: "editProfileSwitchesTitle" })), false);
+
+  // Opening StaleOnly and clicking Save without toggling anything still cleans deleted IDs
+  await screen.render(screen.ready("rev-2", savedValues));
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[1].props.onPress());
+  assert.equal(Boolean(screen.text("profileEditMissingMany")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, false);
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 2);
+  assert.deepEqual(screen.save.mock.calls[1].arguments[0].profiles[1].disabled, []);
+});
+
+test("profile edit switches blocks concurrent conflict and retains draft on save failure", async (t) => {
+  let saveResult = false;
+  const screen = mountScreen(t, { saveImpl: async () => saveResult });
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const profiles = [{ id: "prf-1", name: "Coding", disabled: [] }];
+  await screen.render(screen.ready("rev-1", { servers, profiles }));
+
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-1" }).props.onPress());
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-1" })?.props.accessibilityState?.checked, false);
+
+  // Save fails -> modal stays open, error shown, user toggle kept
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.equal(Boolean(screen.find("Modal", { title: "editProfileSwitchesTitle" })), true);
+  assert.equal(Boolean(screen.text("dialogSaveError")), true);
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-1" })?.props.accessibilityState?.checked, false);
+
+  // Concurrent edit elsewhere -> blocked without calling save again
+  saveResult = true;
+  await screen.render(screen.ready("rev-2", {
+    servers,
+    profiles: [{ id: "prf-1", name: "Coding", disabled: ["srv-2"] }],
+  }));
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.equal(Boolean(screen.text("profileEditConflict")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-1" })?.props.accessibilityState?.checked, false);
+});
+
+test("profile edit switches search appears at 8+ servers, keeps hidden switches on save/reset, shows empty match, and resets on close", async (t) => {
+  const screen = mountScreen(t);
+  const makeServers = (count) => Array.from({ length: count }, (_, idx) => ({
+    id: `srv-${idx + 1}`,
+    name: idx === 0 ? "Alpha-Hub" : idx === 1 ? "Beta-Docs" : `srv-${idx + 1}`,
+    enabled: idx !== 7,
+    config: { type: "stdio", command: "npx" },
+  }));
+
+  // 7 servers -> no search box
+  await screen.render(screen.ready("rev-7", {
+    servers: makeServers(7),
+    profiles: [{ id: "prf-1", name: "Large", disabled: ["srv-1"] }],
+  }));
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+  assert.equal(Boolean(screen.find("TextInput", { testID: "profile-switches-search" })), false);
+  await screen.press("cancel");
+
+  // 8 servers (including 1 globally disabled srv-8) -> search box shown
+  const eight = makeServers(8);
+  await screen.render(screen.ready("rev-8", {
+    servers: eight,
+    profiles: [{ id: "prf-1", name: "Large", disabled: ["srv-1", "srv-8"] }],
+  }));
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+  const searchInput = screen.find("TextInput", { testID: "profile-switches-search" });
+  assert.equal(Boolean(searchInput), true);
+
+  // Filter case-insensitively to "beta": srv-1 hidden, Beta-Docs visible; toggle Beta-Docs off
+  await act(async () => searchInput.props.onChangeText("BETA"));
+  assert.equal(Boolean(screen.find("Pressable", { testID: "profile-switch-srv-1" })), false);
+  assert.equal(Boolean(screen.find("Pressable", { testID: "profile-switch-srv-2" })), true);
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-2" }).props.onPress());
+
+  // No match shows empty text
+  await act(async () => screen.find("TextInput", { testID: "profile-switches-search" }).props.onChangeText("does-not-exist"));
+  assert.equal(Boolean(screen.text("noMatchingServers")), true);
+
+  // Saving while filtered applies to full list: hidden srv-1 stays off, srv-2 turned off, read-only srv-8 preserved off
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.deepEqual(screen.save.mock.calls[0].arguments[0].profiles[0].disabled, ["srv-1", "srv-2", "srv-8"]);
+
+  // Reopen -> search cleared; filter to Beta-Docs and click Turn all on -> affects full list (clears hidden srv-1 too, preserves read-only srv-8)
+  await screen.render(screen.ready("rev-9", screen.save.mock.calls[0].arguments[0]));
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+  assert.equal(screen.find("TextInput", { testID: "profile-switches-search" })?.props.value, "");
+  await act(async () => screen.find("TextInput", { testID: "profile-switches-search" }).props.onChangeText("beta"));
+  await act(async () => screen.find("Pressable", { testID: "profile-switches-reset-all-on" }).props.onPress());
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 2);
+  assert.deepEqual(screen.save.mock.calls[1].arguments[0].profiles[0].disabled, ["srv-8"]);
+});
+
+test("profile edit switches empty server list disables save without stale IDs and allows save with stale IDs", async (t) => {
+  const screen = mountScreen(t);
+  await screen.render(screen.ready("rev-1", {
+    servers: [],
+    profiles: [
+      { id: "prf-clean", name: "Clean", disabled: [] },
+      { id: "prf-stale", name: "Stale", disabled: ["srv-gone"] },
+    ],
+  }));
+
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+  assert.equal(Boolean(screen.text("profileEditNoServersTitle")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+  await screen.press("close");
+
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[1].props.onPress());
+  assert.equal(Boolean(screen.text("profileEditMissingOne")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, false);
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.deepEqual(screen.save.mock.calls[0].arguments[0].profiles[1].disabled, []);
+});
+
+test("settings screen creates a profile from empty and populated states with validation, keyboard submit, and read-only rules", async (t) => {
+  const screen = mountScreen(t);
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "http", url: "https://notion.test/mcp" }, auth: "oauth" },
+    { id: "srv-3", name: "figma", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-off", name: "slack", enabled: false, config: { type: "stdio", command: "npx" } },
+  ];
+  const composio = { name: "composio", enabled: true };
+
+  // Empty profiles state still shows New profile button alongside profilesEmpty text
+  await screen.render(screen.ready("rev-1", { servers, composio, profiles: [] }));
+  assert.equal(Boolean(screen.text("profilesEmpty")), true);
+  assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "createProfile" })), true);
+
+  await screen.press("createProfile");
+  const createModal = () => screen.find("Modal", { title: "createProfile" });
+  assert.equal(Boolean(createModal()), true);
+
+  // Default state: name autoFocus, no premature red error, all switches ON, calm all-on hint, save disabled
+  const nameInput = () => screen.find("TextInput", { testID: "profile-create-name-input" });
+  assert.equal(nameInput()?.props.autoFocus, true);
+  assert.equal(Boolean(screen.find("Text", { testID: "profile-create-name-error" })), false);
+  assert.equal(Boolean(screen.text("profileCreateAllOnHint")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-1" })?.props.accessibilityState?.checked, true);
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-off" })?.props.disabled, true);
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-off" })?.props.accessibilityState?.checked, true);
+  assert.equal(Boolean(screen.text("profileSwitchGloballyOffHint")), true);
+
+  // Pressing Enter while empty reveals empty-name error without saving
+  await act(async () => nameInput().props.onSubmitEditing());
+  assert.equal(screen.save.mock.callCount(), 0);
+  assert.equal(Boolean(screen.text("profileNameEmpty")), true);
+
+  // Over 40 chars shows too-long error and char count
+  await act(async () => nameInput().props.onChangeText("a".repeat(41)));
+  assert.equal(Boolean(screen.text("profileNameTooLong")), true);
+  assert.equal(Boolean(screen.find("Text", { testID: "profile-create-name-count" })), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+
+  // Valid name while still all-on keeps save disabled with all-on hint
+  await act(async () => nameInput().props.onChangeText("  Coding  "));
+  assert.equal(Boolean(screen.find("Text", { testID: "profile-create-name-error" })), false);
+  assert.equal(Boolean(screen.text("profileCreateAllOnHint")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+
+  // Toggle off srv-2 and composio -> save enables, Enter submits with revision
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-2" }).props.onPress());
+  await act(async () => screen.find("Pressable", { testID: `profile-switch-${COMPOSIO_SERVER_ID}` }).props.onPress());
+  assert.equal(Boolean(screen.find("View", { testID: "profile-create-status-hint" })), false);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, false);
+
+  await act(async () => nameInput().props.onSubmitEditing());
+  assert.equal(screen.save.mock.callCount(), 1);
+  const [savedValues, savedRev] = screen.save.mock.calls[0].arguments;
+  assert.equal(savedRev, "rev-1");
+  assert.equal(savedValues.profiles.length, 1);
+  assert.equal(savedValues.profiles[0].name, "Coding");
+  assert.equal(savedValues.profiles[0].id.startsWith("prf-"), true);
+  assert.deepEqual(savedValues.profiles[0].disabled, ["srv-2", COMPOSIO_SERVER_ID]);
+  assert.equal(Boolean(createModal()), false);
+
+  // Populated state: reopen and verify duplicate name (case-insensitive) and duplicate switches are blocked
+  await screen.render(screen.ready("rev-2", savedValues));
+  assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "createProfile" })), true);
+  await screen.press("createProfile");
+
+  await act(async () => nameInput().props.onChangeText("coding"));
+  assert.equal(Boolean(screen.text("profileNameDuplicate")), true);
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-1" }).props.onPress());
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+
+  // Valid unique name, but switches match existing Coding (srv-2 + composio) -> duplicate switches hint, save disabled
+  await act(async () => nameInput().props.onChangeText("Review"));
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-1" }).props.onPress());
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-2" }).props.onPress());
+  await act(async () => screen.find("Pressable", { testID: `profile-switch-${COMPOSIO_SERVER_ID}` }).props.onPress());
+  assert.equal(Boolean(screen.text("profileCreateDuplicateSwitchesHint")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+
+  // Esc / onOpenChange(false) closes modal when idle
+  await act(async () => createModal().props.onOpenChange(false));
+  assert.equal(Boolean(createModal()), false);
+});
+
+test("settings screen create profile retains draft on save failure and blocks concurrent duplicates", async (t) => {
+  let saveResult = false;
+  const screen = mountScreen(t, { saveImpl: async () => saveResult });
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  await screen.render(screen.ready("rev-1", { servers, profiles: [] }));
+  await screen.press("createProfile");
+
+  await act(async () => screen.find("TextInput", { testID: "profile-create-name-input" }).props.onChangeText("Lite"));
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-1" }).props.onPress());
+
+  // Save fails (e.g. revision mismatch) -> modal stays open, error shown, user inputs preserved
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.equal(Boolean(screen.find("Modal", { title: "createProfile" })), true);
+  assert.equal(Boolean(screen.text("dialogSaveError")), true);
+  assert.equal(screen.find("TextInput", { testID: "profile-create-name-input" })?.props.value, "Lite");
+  assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-1" })?.props.accessibilityState?.checked, false);
+
+  // Another client concurrently saved a profile with the same switches -> immediately disables Save
+  saveResult = true;
+  await screen.render(screen.ready("rev-2", {
+    servers,
+    profiles: [{ id: "prf-remote", name: "OtherClient", disabled: ["srv-1"] }],
+  }));
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+  assert.equal(Boolean(screen.text("profileCreateDuplicateSwitchesHint")), true);
+});
+
+test("settings screen create profile handles 0 servers, all globally disabled servers, and 8+ search focus styling", async (t) => {
+  const screen = mountScreen(t, {
+    theme: { colors: { border: "#2e3130", accent: "#3c724d", statusDanger: "#d9736b" } },
+  });
+
+  // 0 servers: button stays clickable and opens empty state modal with Close button only
+  await screen.render(screen.ready("rev-1", { servers: [], profiles: [] }));
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "createProfile" })?.props.disabled, false);
+  await screen.press("createProfile");
+  assert.equal(Boolean(screen.find("Modal", { title: "createProfile" })), true);
+  assert.equal(Boolean(screen.text("profileEditNoServersTitle")), true);
+  assert.equal(Boolean(screen.text("profileCreateNoServersHint")), true);
+  assert.equal(Boolean(screen.find("TextInput", { testID: "profile-create-name-input" })), false);
+  assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "save" })), false);
+  await screen.press("close");
+  assert.equal(Boolean(screen.find("Modal", { title: "createProfile" })), false);
+
+  // All servers globally disabled: shows no-enabled-servers hint and disables Save
+  await screen.render(screen.ready("rev-2", {
+    servers: [{ id: "srv-off", name: "slack", enabled: false, config: { type: "stdio", command: "npx" } }],
+    profiles: [],
+  }));
+  await screen.press("createProfile");
+  assert.equal(Boolean(screen.text("profileCreateNoEnabledServersHint")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "save" })?.props.disabled, true);
+  await screen.press("cancel");
+
+  // 8 servers: search box appears, suppresses inner focus outline, highlights outer border on focus
+  const eight = Array.from({ length: 8 }, (_, idx) => ({
+    id: `srv-${idx + 1}`,
+    name: idx === 0 ? "Alpha-Hub" : idx === 1 ? "Beta-Docs" : `srv-${idx + 1}`,
+    enabled: true,
+    config: { type: "stdio", command: "npx" },
+  }));
+  await screen.render(screen.ready("rev-3", { servers: eight, profiles: [] }));
+  await screen.press("createProfile");
+
+  const searchInput = () => screen.find("TextInput", { testID: "profile-switches-search" });
+  const searchContainer = () => screen.find("View", { testID: "profile-switches-search-container" });
+  assert.equal(Boolean(searchInput()), true);
+  assert.equal(searchInput().props.style.outlineWidth, 0);
+  assert.equal(searchInput().props.style.outlineColor, "transparent");
+  const defaultBorder = searchContainer()?.props.style.borderColor;
+
+  await act(async () => searchInput().props.onFocus());
+  const focusedBorder = searchContainer()?.props.style.borderColor;
+  assert.notEqual(focusedBorder, defaultBorder);
+
+  await act(async () => searchInput().props.onBlur());
+  assert.equal(searchContainer()?.props.style.borderColor, defaultBorder);
+
+  // Filter, toggle off Beta-Docs, and save while filtered
+  await act(async () => screen.find("TextInput", { testID: "profile-create-name-input" }).props.onChangeText("Filtered"));
+  await act(async () => searchInput().props.onChangeText("beta"));
+  assert.equal(Boolean(screen.find("Pressable", { testID: "profile-switch-srv-1" })), false);
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-2" }).props.onPress());
+  await screen.press("save");
+  assert.equal(screen.save.mock.callCount(), 1);
+  assert.deepEqual(screen.save.mock.calls[0].arguments[0].profiles[0].disabled, ["srv-2"]);
+});
+
+test("regression: dismissing create profile sheet while saving closes immediately and toasts saveError on failure", async (t) => {
+  let resolveSave;
+  const screen = mountScreen(t, {
+    compact: true,
+    saveImpl: () => new Promise((resolve) => { resolveSave = resolve; }),
+  });
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  await screen.render(screen.ready("rev-1", { servers, profiles: [] }));
+  await screen.press("createProfile");
+
+  await act(async () => screen.find("TextInput", { testID: "profile-create-name-input" }).props.onChangeText("MobileDraft"));
+  await act(async () => screen.find("Pressable", { testID: "profile-switch-srv-1" }).props.onPress());
+
+  // Start save without awaiting resolution (simulates in-flight busy state)
+  await act(async () => {
+    screen.find("Pressable", { accessibilityLabel: "save" }).props.onPress();
+  });
+  await screen.waitFor(() => Boolean(screen.find("Pressable", { accessibilityLabel: "saving" })));
+  assert.equal(screen.save.mock.callCount(), 1);
+
+  // Native mobile sheet unmounts content first, then fires onOpenChange(false) while still busy
+  await screen.dismissModal();
+  assert.equal(Boolean(screen.find("Modal", { title: "createProfile" })), false);
+
+  // Save then fails -> shows saveError toast (not dialogSaveError) and leaves no lingering open modal
+  await act(async () => { resolveSave(false); });
+  assert.equal(screen.mocks.toasts.includes("saveError"), true);
+  assert.equal(screen.mocks.toasts.includes("dialogSaveError"), false);
+  assert.equal(Boolean(screen.find("Modal", { title: "createProfile" })), false);
+});
+
+test("regression: compact create profile sheet disables autoFocus and tightens modal spacing while wide create and edit stay unchanged", async (t) => {
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const profiles = [{ id: "prf-1", name: "Coding", disabled: ["srv-1"] }];
+
+  // Compact (phone): create profile disables autoFocus and uses compact ModalContent spacing
+  const compact = mountScreen(t, { compact: true });
+  await compact.render(compact.ready("rev-1", { servers, profiles }));
+  await compact.press("createProfile");
+  assert.equal(compact.find("TextInput", { testID: "profile-create-name-input" })?.props.autoFocus, false);
+  assert.deepEqual(
+    compact.find("ModalContent", {})?.props.contentContainerStyle,
+    { gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
+  );
+  await compact.press("cancel");
+
+  // Compact (phone): edit switches dialog is untouched
+  await act(async () => compact.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+  assert.equal(compact.find("ModalContent", {})?.props.contentContainerStyle, undefined);
+  await compact.press("cancel");
+
+  // Wide (desktop): create profile keeps autoFocus=true and default ModalContent spacing
+  const wide = mountScreen(t, { compact: false });
+  await wide.render(wide.ready("rev-1", { servers, profiles }));
+  await wide.press("createProfile");
+  assert.equal(wide.find("TextInput", { testID: "profile-create-name-input" })?.props.autoFocus, true);
+  assert.equal(wide.find("ModalContent", {})?.props.contentContainerStyle, undefined);
 });

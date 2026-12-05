@@ -4,6 +4,26 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-04
+
+### Added
+
+- Per-session MCP switches in new-session drafts and New workspace: turn individual Switchboard servers (including managed Composio, as well as unsigned-in OAuth or temporarily unavailable Composio entries) on or off for that new session only; when any switch is turned off, the chip shows how many switches are on (`MCP 2/3` or `MCP 0/3`) rather than the expected injection count shown when all are on (`MCP 3`) (globally disabled entries cannot be toggled, and new sessions start with all enabled servers on).
+- Profiles in the new-session MCP dialog to apply a saved switch combination, save the current switches as a new profile, or update the applied profile (with confirmation before overwriting); each session stores its own disabled list in agent metadata, so editing or deleting a profile never affects already-opened sessions.
+- **Profiles** section in settings to create a **New profile** (enter a name and toggle switches starting from all on; saving is blocked when all switches stay on or match an existing profile, matching **Save as profile** in the session dialog), edit a profile's switches (globally disabled servers remain read-only with their original profile state preserved, and deleted server entries are cleaned up automatically on save), rename profiles, or remove them.
+- Search box in the in-session **Injected by this plugin** list and the settings **New profile** / **Edit switches** dialogs whenever there are 8 or more servers, filtering displayed entries by name.
+
+### Changed
+
+- Settings format version is unchanged from 0.7.x, so upgrading requires no agent restarts; **downgrading in place** (reinstalling 0.7.x without uninstalling first) still reads your settings, **but saving settings once in 0.7.x clears saved profiles**, and 0.7.x ignores per-session disabled lists (so MCPs turned off for a session in 0.8.0 are injected normally if that session reopens under 0.7.x); **uninstalling first** removes the plugin's settings directory, deleting both your server list and profiles (`credentials.json` remains on disk).
+- When the MCP entry is inside Paseo's own sheet or panel (phones, narrow screens, and some medium widths), the dialog now shows a line noting where to find settings instead of the **Open MCP Switchboard settings** button, because Paseo's host overlay does not close on navigation and would block the settings screen (upstream issue `getpaseo/paseo#12078`); the button will be restored once Paseo fixes this.
+
+### Fixed
+
+- Bot sessions (`paseo-bots.bot`) now show as not injected in the in-session MCP entry and dialog instead of misreporting servers as injected.
+- Managed Composio no longer shares a switch with a legacy server whose ID is `composio`.
+- Clicking **Open MCP Switchboard settings** from the in-session MCP dialog no longer leaves the settings screen unresponsive; on wide screens the dialog now closes before navigating.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added

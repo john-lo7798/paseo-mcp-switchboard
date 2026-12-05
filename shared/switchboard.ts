@@ -33,8 +33,12 @@ export const serverName = z.string()
   .regex(/^[A-Za-z0-9_-]+$/, "invalidName")
   .refine((name) => !isReservedServerName(name), "reservedName");
 
+export const serverId = z.string().regex(/^[A-Za-z0-9_-]+$/);
+export const COMPOSIO_SERVER_ID = ":composio";
+export const switchboardEntryId = z.union([serverId, z.literal(COMPOSIO_SERVER_ID)]);
+
 const serverEntry = z.object({
-  id: z.string().regex(/^[A-Za-z0-9_-]+$/),
+  id: serverId,
   name: serverName,
   enabled: z.boolean(),
   config: McpServerConfig,
@@ -51,6 +55,13 @@ export function isOAuthEntry(entry: ServerEntry): entry is OAuthEntry {
 export const DEFAULT_COMPOSIO_NAME = "composio";
 const composioSettings = z.object({ name: serverName, enabled: z.boolean() });
 export type ComposioSettings = z.infer<typeof composioSettings>;
+
+const profile = z.object({
+  id: serverId,
+  name: z.string().trim().min(1).max(40),
+  disabled: z.array(switchboardEntryId),
+});
+export type Profile = z.infer<typeof profile>;
 
 export const switchboardSettings = defineSettings({
   id: "switchboard",
@@ -75,6 +86,17 @@ export const switchboardSettings = defineSettings({
       : entry)).default([]),
     providers: z.array(z.string().trim().min(1)).default(DEFAULT_PROVIDERS),
     composio: composioSettings.optional(),
+    profiles: z.array(profile).superRefine((profiles, ctx) => {
+      const ids = new Set<string>();
+      const names = new Set<string>();
+      profiles.forEach(({ id, name }, index) => {
+        const normalized = name.toLowerCase();
+        if (ids.has(id)) ctx.addIssue({ code: "custom", path: [index, "id"], message: "duplicateId" });
+        if (names.has(normalized)) ctx.addIssue({ code: "custom", path: [index, "name"], message: "duplicateName" });
+        ids.add(id);
+        names.add(normalized);
+      });
+    }).default([]),
   }).superRefine(({ servers, composio }, ctx) => {
     const ids = new Set<string>();
     const names = new Set<string>();
@@ -191,8 +213,12 @@ type InjectionRequest = {
   provider: string;
 };
 
+export function isBotSession(labels: InjectionRequest["labels"]): boolean {
+  return Object.hasOwn(labels, "paseo-bots.bot");
+}
+
 export function shouldSkipInjection(request: InjectionRequest): boolean {
-  return request.purpose === "history" || Object.hasOwn(request.labels, "paseo-bots.bot");
+  return request.purpose === "history" || isBotSession(request.labels);
 }
 
 export function selectInjection(
