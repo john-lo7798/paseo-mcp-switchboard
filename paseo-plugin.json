@@ -11,14 +11,11 @@
   "icon": "assets/icon.png",
   "media": [
     "assets/settings-servers.png",
-    "assets/providers-dialog.png",
-    "assets/server-editor-oauth.png",
-    "assets/composio-account.png",
+    "assets/session-mcp.png",
     "assets/composio-apps.png",
-    "assets/composio-app-details.png",
-    "assets/phone-servers.png",
-    "assets/phone-providers.png",
-    "assets/phone-composio-apps.png"
+    "assets/new-profile.png",
+    "assets/phone-session-mcp.png",
+    "assets/phone-servers.png"
   ],
   "requirements": {
     "paseo": ">=0.18.2"

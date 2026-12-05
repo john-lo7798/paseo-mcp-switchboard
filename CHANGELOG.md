@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.2] - 2026-12-05
+
+### Changed
+
+- Updated the plugin listing screenshots to show per-session MCP switches and Profiles (desktop and phone) and cut the gallery to six images. No code changes.
+
 ## [0.8.1] - 2026-12-05
 
 ### Fixed
