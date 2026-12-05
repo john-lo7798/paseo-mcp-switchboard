@@ -21,6 +21,7 @@ import {
   switchboardSettings,
   type SwitchboardValues,
 } from "../shared/switchboard.ts";
+import { AutoApplySection } from "./auto-apply-section";
 import { ComposioPanel } from "./composio-panel";
 import { ActionButton, Callout, ConfirmModal, Field, GRID_GAP, gridCardWidth } from "./controls";
 import { ExportDialog } from "./export-dialog";
@@ -383,6 +384,22 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         values={values}
         busy={busy}
         onSaveProfiles={(nextProfiles) => commit({ ...baseValues, profiles: nextProfiles })}
+      />
+
+      <AutoApplySection
+        theme={theme}
+        compact={layout.compact}
+        hostId={host.id}
+        values={values}
+        busy={busy}
+        onSaveAgentConfigBindings={(nextBindings) => commit(
+          { ...baseValues, agentConfigBindings: nextBindings },
+          { optimistic: true, toastOnError: true },
+        )}
+        onSaveProviderProfileDefaults={(nextDefaults) => commit(
+          { ...baseValues, providerProfileDefaults: nextDefaults },
+          { optimistic: true, toastOnError: true },
+        )}
       />
 
       {ready ? <ComposioPanel theme={theme} hostId={host.id} hostLabel={host.label} compact={layout.compact}

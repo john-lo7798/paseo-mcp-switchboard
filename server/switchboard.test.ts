@@ -152,7 +152,9 @@ test("wrapped imports validate each entry even when names match MCP config field
 const entry: ServerEntry = { id: "Example_1-a", name: "Example_1-a", enabled: true, config: { type: "stdio", command: "example" } };
 
 test("provides host defaults and accepts a valid name", () => {
-  assert.deepEqual(switchboardSettings.schema.parse({}), { providers: DEFAULT_PROVIDERS, servers: [], profiles: [] });
+  assert.deepEqual(switchboardSettings.schema.parse({}), {
+    providers: DEFAULT_PROVIDERS, servers: [], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {},
+  });
   assert.deepEqual(switchboardSettings.schema.parse({ servers: [entry] }).servers, [entry]);
 });
 

@@ -14,6 +14,7 @@ let state;
 beforeEach(() => {
   const mocks = {
     conflictsRead: async () => ({ conflicts: [], unreadable: [] }),
+    agentConfigsRead: async () => ({ status: "ready", agentConfigs: [] }),
     oauthStatus: emptyOAuthStatus(),
     composioHandlers: new Map(),
     openedAuthorizationUrls: [],
@@ -35,6 +36,7 @@ beforeEach(() => {
   // 每个用例复用同一组 RPC 函数。导出弹窗的 effect 依赖函数身份。
   mocks.rpcs = {
     "switchboard.native-conflicts": (input) => mocks.conflictsRead(input),
+    "switchboard.agent-configs.list": (input) => mocks.agentConfigsRead(input),
     "switchboard.export": async ({ format }) => {
       mocks.exportsRead.push(format);
       return { text: "fixture-export-" + format, containsSecrets: true, skipped: [], notes: [] };
@@ -159,6 +161,7 @@ mock.module("@getpaseo/plugin/client/ui", { namedExports: {
   },
 } });
 mock.module("react-native", { namedExports: {
+  ActivityIndicator: "ActivityIndicator",
   Image: "Image", View: "View", Text: "Text", Pressable: "Pressable",
   Platform: { get OS() { return state.platform; } },
   useWindowDimensions: () => state.dimensions,

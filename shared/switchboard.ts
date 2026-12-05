@@ -2,8 +2,9 @@ import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { isOAuthEndpoint, oauthResourceKey } from "./oauth-contracts.ts";
 
-export const DEFAULT_PROVIDERS = ["claude", "codex", "antigravity", "better-paseo-antigravity"];
+export const DEFAULT_PROVIDERS = ["claude", "codex", "antigravity", "better-paseo-antigravity"] as const;
 
+const providerId = z.string().trim().min(1);
 const stringMap = z.record(z.string(), z.string());
 const remoteFields = {
   // React Native's URL parser accepts some strings with no host.
@@ -84,7 +85,7 @@ export const switchboardSettings = defineSettings({
     }).transform((entry) => isOAuthEntry(entry)
       ? { ...entry, config: { ...entry.config, url: oauthResourceKey(entry.config.url) } }
       : entry)).default([]),
-    providers: z.array(z.string().trim().min(1)).default(DEFAULT_PROVIDERS),
+    providers: z.array(providerId).default(() => [...DEFAULT_PROVIDERS]),
     composio: composioSettings.optional(),
     profiles: z.array(profile).superRefine((profiles, ctx) => {
       const ids = new Set<string>();
@@ -97,6 +98,8 @@ export const switchboardSettings = defineSettings({
         names.add(normalized);
       });
     }).default([]),
+    agentConfigBindings: z.record(z.string().min(1), serverId).default({}),
+    providerProfileDefaults: z.record(providerId, serverId).default({}),
   }).superRefine(({ servers, composio }, ctx) => {
     const ids = new Set<string>();
     const names = new Set<string>();
@@ -113,6 +116,13 @@ export const switchboardSettings = defineSettings({
     if (composio && names.has(composio.name)) {
       ctx.addIssue({ code: "custom", path: ["composio", "name"], message: "duplicateName" });
     }
+  }).transform((values) => {
+    const profileIds = new Set(values.profiles.map(({ id }) => id));
+    return {
+      ...values,
+      agentConfigBindings: Object.fromEntries(Object.entries(values.agentConfigBindings).filter(([, id]) => profileIds.has(id))),
+      providerProfileDefaults: Object.fromEntries(Object.entries(values.providerProfileDefaults).filter(([, id]) => profileIds.has(id))),
+    };
   }),
 });
 export type SwitchboardValues = z.infer<typeof switchboardSettings.schema>;
