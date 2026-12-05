@@ -123,6 +123,7 @@ mock.module("react-native", {
     Text: "Text",
     Pressable: "Pressable",
     ActivityIndicator: "ActivityIndicator",
+    Platform: { OS: "web" },
     useWindowDimensions: () => ({ width: 1200, height: 800 }),
   },
 });

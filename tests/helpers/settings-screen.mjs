@@ -26,6 +26,7 @@ beforeEach(() => {
     subscriptions: [],
     prepared: [],
     dimensions: { width: 1024, height: 900 },
+    platform: "web",
     clearCalls: 0,
     dismissModal: null,
   };
@@ -159,14 +160,16 @@ mock.module("@getpaseo/plugin/client/ui", { namedExports: {
 } });
 mock.module("react-native", { namedExports: {
   Image: "Image", View: "View", Text: "Text", Pressable: "Pressable",
+  Platform: { get OS() { return state.platform; } },
   useWindowDimensions: () => state.dimensions,
 } });
 
 const { SwitchboardScreen } = await import("../../client/settings-screen.tsx");
 export const { messages } = await import("../../client/messages.ts");
 
-export function mountScreen(t, { compact = false, dimensions, saveImpl, theme = { colors: {} } } = {}) {
+export function mountScreen(t, { compact = false, platform = "web", dimensions, saveImpl, theme = { colors: {} } } = {}) {
   const testState = state;
+  testState.platform = platform;
   if (dimensions) testState.dimensions = dimensions;
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   const save = t.mock.fn(saveImpl ?? (async () => true));
@@ -183,7 +186,7 @@ export function mountScreen(t, { compact = false, dimensions, saveImpl, theme = 
   });
   const tree = (id) => createElement(QueryClientProvider, { client: queryClient }, createElement(SwitchboardScreen, {
     host: { id, label: id },
-    layout: { compact, platform: "web" },
+    layout: { compact, platform },
     theme,
   }));
   let rendered;

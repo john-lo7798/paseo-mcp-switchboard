@@ -9,7 +9,7 @@ import {
 import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import { Platform, Text, useWindowDimensions, View } from "react-native";
 import { oauthResourceKey, oauthStatusRpc } from "../shared/oauth-contracts.ts";
 import {
   DEFAULT_PROVIDERS,
@@ -405,7 +405,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           open
           onOpenChange={(open) => { if (!open && !busy) setProvidersOpen(false); }}
         >
-          <Modal.Content scrollable={false} style={{ flexShrink: 1, minHeight: 0 }}>
+          <Modal.Content scrollable={Platform.OS === "web" && !layout.compact} style={{ flexShrink: 1, minHeight: 0 }}>
             <ScrollView
               keyboardShouldPersistTaps="handled"
               style={{ maxHeight: providersScrollMaxHeight, flexShrink: 1, flexGrow: 0, minHeight: 0 }}
