@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { act, createContext, createElement, useContext } from "react";
+import { act, createContext, createElement, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,6 +18,10 @@ beforeEach(() => {
     agents: [],
     agentMap: new Map(),
     rpcCalls: [],
+    toasts: [],
+    delayModalUnmount: false,
+    pendingModalCloses: [],
+    settings: { status: "loading", saving: false, saveError: null },
     rpcImpl: async () => ({
       record: null,
       preview: null,
@@ -28,6 +32,33 @@ beforeEach(() => {
 });
 
 const passthrough = ({ children }) => children;
+
+function MockModal({ open, children, ...props }) {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    if (!state.delayModalUnmount) {
+      setMounted(false);
+      return;
+    }
+    const close = () => setMounted(false);
+    state.pendingModalCloses.push(close);
+    return () => {
+      state.pendingModalCloses = state.pendingModalCloses.filter((fn) => fn !== close);
+    };
+  }, [open]);
+  return mounted ? createElement("PaseoModal", { open, ...props }, children) : null;
+}
+
+async function flushModalCloses() {
+  const callbacks = state.pendingModalCloses.splice(0);
+  await act(async () => {
+    for (const close of callbacks) close();
+  });
+}
 
 mock.module("@getpaseo/plugin/client", {
   namedExports: {
@@ -49,11 +80,16 @@ mock.module("@getpaseo/plugin/client", {
     },
     defineTranslations: (definition) => ({ ...definition, message: (key) => key }),
     openExternalUrl: async () => {},
-    useSettings: () => ({ status: "loading", saving: false, saveError: null }),
+    useSettings: () => state.settings,
     useSubscription: () => ({ status: "live" }),
     usePaseo: () => ({ providers: { listAvailable: async () => ({ providers: [] }) } }),
     useTranslation: () => ({
       t: (key, params) => {
+        if (state.formatLocale) {
+          const template = messages.resources[state.formatLocale]?.[key] ?? key;
+          if (!params) return template;
+          return template.replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name] ?? ""));
+        }
         if (!params) return key;
         const extras = Object.entries(params).map(([k, v]) => `${k}=${v}`).join(" ");
         return `${key} ${extras}`;
@@ -67,7 +103,7 @@ mock.module("@getpaseo/plugin/client/ui", {
     Icon: "Icon",
     ScrollView: "ScrollView",
     Modal: Object.assign(
-      ({ open, children, ...props }) => open ? createElement("PaseoModal", { open, ...props }, children) : null,
+      MockModal,
       { Content: passthrough },
     ),
     TextInput: "TextInput",
@@ -76,7 +112,7 @@ mock.module("@getpaseo/plugin/client/ui", {
     SettingsSelect: "SettingsSelect",
     SettingsSwitch: "SettingsSwitch",
     copyText: async () => {},
-    useToast: () => ({ show: () => {} }),
+    useToast: () => ({ show: (msg) => { state.toasts.push(msg); } }),
   },
 });
 
@@ -94,6 +130,7 @@ mock.module("react-native", {
 const { SessionMcpComposerItem } = await import("../client/session-mcp.tsx");
 const { SessionMcpPopover } = await import("../client/session-mcp-popover.tsx");
 const { messages } = await import("../client/messages.ts");
+const { COMPOSIO_SERVER_ID } = await import("../shared/session-mcp-contracts.ts");
 const { default: contributeClient } = await import("../index.client.tsx");
 
 const theme = {
@@ -132,13 +169,25 @@ function setupRunningAgent({ id = "agent-1", provider = "claude", cwd = "/work/a
 
 function mount(t, { compact = false, onOpenSettings = () => {} } = {}) {
   let rendered;
+  let onLayoutCommit = null;
   const openSettings = t.mock.fn(onOpenSettings);
-  const tree = () => createElement(SessionMcpComposerItem, {
-    theme,
-    host: { id: "host-1", label: "Local" },
-    layout: { compact, platform: compact ? "ios" : "web" },
-    onOpenSettings: openSettings,
-  });
+  function LayoutCommitProbe() {
+    useLayoutEffect(() => {
+      const fn = onLayoutCommit;
+      onLayoutCommit = null;
+      fn?.();
+    });
+    return null;
+  }
+  const tree = () => createElement("View", null,
+    createElement(SessionMcpComposerItem, {
+      theme,
+      host: { id: "host-1", label: "Local" },
+      layout: { compact, platform: compact ? "ios" : "web" },
+      onOpenSettings: openSettings,
+    }),
+    createElement(LayoutCommitProbe),
+  );
 
   const render = async () => {
     await act(async () => {
@@ -159,6 +208,7 @@ function mount(t, { compact = false, onOpenSettings = () => {} } = {}) {
   const hasText = (expected) => allTexts().includes(expected);
   const findByTestId = (testID) => rendered.root.findAll((node) => node.props?.testID === testID)[0];
   const findModal = () => rendered.root.findAllByType("PaseoModal")[0];
+  const modalCount = () => rendered.root.findAllByType("PaseoModal").length;
   const press = async (testID) => {
     const node = findByTestId(testID);
     assert.equal(Boolean(node), true, `Missing testID=${testID}`);
@@ -176,7 +226,12 @@ function mount(t, { compact = false, onOpenSettings = () => {} } = {}) {
     assert.equal(Boolean(check()), true);
   };
 
-  return { render, allTexts, hasText, findByTestId, findModal, press, layoutWidth, waitFor, openSettings };
+  const renderBeforeEffects = async (fn) => {
+    onLayoutCommit = fn;
+    await render();
+  };
+
+  return { render, renderBeforeEffects, allTexts, hasText, findByTestId, findModal, modalCount, press, layoutWidth, waitFor, openSettings };
 }
 
 test("running session exact record renders injected entries, native conflicts, and opens settings", async (t) => {
@@ -189,7 +244,7 @@ test("running session exact record renders injected entries, native conflicts, a
       entries: [
         { id: "srv-1", name: "github", kind: "static", status: "injected" },
         { id: "srv-2", name: "linear", kind: "oauth", status: "injected" },
-        { id: "composio", name: "composio", kind: "composio", status: "injected" },
+        { id: COMPOSIO_SERVER_ID, name: "composio", kind: "composio", status: "injected" },
       ],
     },
     preview: {
@@ -197,7 +252,7 @@ test("running session exact record renders injected entries, native conflicts, a
       entries: [
         { id: "srv-1", name: "github", kind: "static", status: "injected" },
         { id: "srv-2", name: "linear", kind: "oauth", status: "injected" },
-        { id: "composio", name: "composio", kind: "composio", status: "injected" },
+        { id: COMPOSIO_SERVER_ID, name: "composio", kind: "composio", status: "injected" },
       ],
     },
     native: {
@@ -253,7 +308,7 @@ test("partial skip shows warning dot, sorts abnormal skips before disabled, and 
         { id: "disabled-1", name: "local-db", kind: "static", status: "skipped", reason: "entryDisabled" },
         { id: "oauth-1", name: "notion", kind: "oauth", status: "skipped", reason: "oauthUnavailable" },
         { id: "oauth-2", name: "sentry", kind: "oauth", status: "skipped", reason: "gatewayUnavailable" },
-        { id: "composio", name: "composio", kind: "composio", status: "skipped", reason: "composioUnavailable" },
+        { id: COMPOSIO_SERVER_ID, name: "composio", kind: "composio", status: "skipped", reason: "composioUnavailable" },
         { id: "ok-1", name: "github", kind: "static", status: "injected" },
       ],
     },
@@ -341,6 +396,9 @@ test("draft with known provider shows preview and omits agentId in RPC", async (
     agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "draft-tag" } },
     setMetadata: async () => {},
   };
+  state.settings = makeReadySettings(t, {
+    servers: [{ id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } }],
+  });
   state.rpcImpl = async () => ({
     record: null,
     preview: {
@@ -357,9 +415,10 @@ test("draft with known provider shows preview and omits agentId in RPC", async (
   assert.deepEqual(state.rpcCalls[0], { provider: "claude" });
 
   await view.press("session-mcp-chip");
-  await view.waitFor(() => view.hasText("sessionBannerDraft"));
-  assert.equal(view.hasText("sessionSourcePreview"), true);
-  assert.equal(view.hasText("sessionStatusWillInject"), true);
+  await view.waitFor(() => view.hasText("sessionSourcePreview"));
+  assert.equal(view.hasText("sessionSubtitleDraft provider=claude"), true);
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), true);
+  assert.equal(view.findByTestId("session-mcp-switch-srv-1")?.props.accessibilityState?.checked, true);
 });
 
 test("draft with unknown provider omits provider in RPC and guides user to select a model", async (t) => {
@@ -598,32 +657,37 @@ test("SDK Modal opens with plugin title, closes via onOpenChange(false), and clo
   assert.equal(Boolean(view.findModal()), false);
   assert.deepEqual(events, ["openSettings"]);
 
-  // Direct order check on SessionMcpPopover: onClose must run strictly before onOpenSettings
+  // Direct order check on SessionMcpPopover: onClose must run first, and onOpenSettings only after modal content unmounts
   const order = [];
   let popover;
+  const renderPopover = (open) => createElement(SessionMcpPopover, {
+    theme,
+    compact: false,
+    open,
+    mode: "exact",
+    subtitle: "claude · exact",
+    isInitialLoading: false,
+    error: false,
+    banner: null,
+    entries: [],
+    injectedCount: 0,
+    skippedCount: 0,
+    settingsUnavailable: false,
+    native: { entries: [], unreadable: [] },
+    onClose: () => { order.push("onClose"); },
+    onRetry: () => {},
+    onOpenSettings: () => { order.push("onOpenSettings"); },
+  });
   await act(async () => {
-    popover = create(createElement(SessionMcpPopover, {
-      theme,
-      compact: false,
-      open: true,
-      mode: "exact",
-      subtitle: "claude · exact",
-      isInitialLoading: false,
-      error: false,
-      banner: null,
-      entries: [],
-      injectedCount: 0,
-      skippedCount: 0,
-      settingsUnavailable: false,
-      native: { entries: [], unreadable: [] },
-      onClose: () => { order.push("onClose"); },
-      onRetry: () => {},
-      onOpenSettings: () => { order.push("onOpenSettings"); },
-    }));
+    popover = create(renderPopover(true));
   });
   t.after(async () => { await act(async () => popover?.unmount()); });
   const settingsBtn = popover.root.findAll((node) => node.props?.testID === "session-mcp-open-settings")[0];
   await act(async () => { settingsBtn.props.onPress(); });
+  // Still open -> onOpenSettings must NOT have fired yet
+  assert.deepEqual(order, ["onClose"]);
+  // Once open becomes false and modal unmounts its content -> onOpenSettings fires
+  await act(async () => { popover.update(renderPopover(false)); });
   assert.deepEqual(order, ["onClose", "onOpenSettings"]);
 });
 
@@ -932,4 +996,1582 @@ test("restarting the same session refetches once without polling on idle/running
   setupRunningAgent({ status: "idle" });
   await view.render();
   await view.waitFor(() => state.rpcCalls.length === 3);
+});
+
+function makeReadySettings(t, { servers = [], providers = ["claude", "codex"], composio, profiles = [], revision = "rev-1", saveImpl } = {}) {
+  const save = t.mock.fn(saveImpl ?? (async () => true));
+  const reload = t.mock.fn(async () => {});
+  return {
+    status: "ready",
+    revision,
+    values: {
+      servers,
+      providers,
+      ...(composio ? { composio } : {}),
+      profiles,
+    },
+    saving: false,
+    saveError: null,
+    save,
+    reload,
+  };
+}
+
+function makeDraftPreviewRpc(entries) {
+  return async ({ disabled = [] } = {}) => {
+    const off = new Set(disabled);
+    return {
+      record: null,
+      preview: {
+        provider: "claude",
+        entries: entries.map((entry) => {
+          if (entry.fixedReason) {
+            return { id: entry.id, name: entry.name, kind: entry.kind, status: "skipped", reason: entry.fixedReason };
+          }
+          if (off.has(entry.id)) {
+            return { id: entry.id, name: entry.name, kind: entry.kind, status: "skipped", reason: "sessionDisabled" };
+          }
+          return { id: entry.id, name: entry.name, kind: entry.kind, status: "injected" };
+        }),
+      },
+      native: { entries: [], unreadable: [] },
+      changedSinceOpen: false,
+    };
+  };
+}
+
+test("draft toggle updates metadata with disabled array, passes disabled to RPC, keeps order, and leaves non-toggleable entries read-only", async (t) => {
+  const metadataWrites = [];
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  const setMetadata = t.mock.fn(async (patch) => {
+    metadataWrites.push(patch);
+    metadata = { ...metadata, ...patch };
+    state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+  });
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata,
+  };
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "linear", enabled: true, config: { type: "http", url: "https://linear.test/mcp" }, auth: "oauth" },
+      { id: "srv-3", name: "notion", enabled: true, config: { type: "http", url: "https://notion.test/mcp" }, auth: "oauth" },
+      { id: "srv-4", name: "jira", enabled: false, config: { type: "stdio", command: "npx" } },
+      { id: "srv-5", name: "figma", enabled: true, config: { type: "http", url: "https://figma.test/mcp" }, auth: "oauth" },
+    ],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "oauth" },
+    { id: "srv-3", name: "notion", kind: "oauth" },
+    { id: "srv-4", name: "jira", kind: "static", fixedReason: "entryDisabled" },
+    { id: "srv-5", name: "figma", kind: "oauth", fixedReason: "oauthUnavailable" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("3"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-2")));
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-4")), false);
+  // OAuth not signed in (globally enabled) is toggleable and keeps its skip reason while on
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-5")), true);
+  assert.equal(view.findByTestId("session-mcp-switch-srv-5")?.props.accessibilityState?.checked, true);
+  assert.equal(view.hasText("sessionSkipEntryDisabled"), true);
+  assert.equal(view.hasText("sessionSkipOAuthUnavailable"), true);
+
+  // Toggle linear OFF
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  await view.waitFor(() => state.rpcCalls.some((call) => Array.isArray(call.disabled) && call.disabled.includes("srv-2")));
+
+  assert.deepEqual(metadataWrites.at(-1), { mcpSwitchboardDisabled: ["srv-2"] });
+  assert.equal(view.findByTestId("session-mcp-switch-srv-2")?.props.accessibilityState?.checked, false);
+  assert.equal(view.hasText("sessionSkipSessionDisabled"), true);
+  assert.equal(view.hasText("3/4"), true);
+
+  // Toggleable rows stay in original order without jumping
+  const texts = view.allTexts();
+  assert.equal(texts.indexOf("github") < texts.indexOf("linear"), true);
+  assert.equal(texts.indexOf("linear") < texts.indexOf("notion"), true);
+  assert.equal(texts.indexOf("notion") < texts.indexOf("figma"), true);
+  assert.equal(texts.indexOf("figma") < texts.indexOf("jira"), true);
+
+  // Toggle linear back ON
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  assert.deepEqual(metadataWrites.at(-1), { mcpSwitchboardDisabled: [] });
+  assert.equal(view.findByTestId("session-mcp-switch-srv-2")?.props.accessibilityState?.checked, true);
+  assert.equal(view.hasText("3"), true);
+});
+
+test("chip displays 3, 2/3, 0/3 in draft and sessionDisabled never shows amber warning dot", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-3", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+    { id: "srv-3", name: "notion", kind: "static" },
+  ]);
+
+  const wide = mount(t, { compact: false });
+  await wide.render();
+  await wide.waitFor(() => wide.hasText("3"));
+  assert.equal(Boolean(wide.findByTestId("session-mcp-chip-dot-warning")), false);
+
+  await wide.press("session-mcp-chip");
+  await wide.waitFor(() => Boolean(wide.findByTestId("session-mcp-switch-srv-1")));
+
+  // Turn 1 off -> 2/3, no amber dot
+  await wide.press("session-mcp-switch-srv-3");
+  await wide.render();
+  await wide.waitFor(() => wide.hasText("2/3"));
+  assert.equal(Boolean(wide.findByTestId("session-mcp-chip-dot-warning")), false);
+
+  // Turn remaining 2 off -> 0/3, no amber dot
+  await wide.press("session-mcp-switch-srv-1");
+  await wide.render();
+  await wide.press("session-mcp-switch-srv-2");
+  await wide.render();
+  await wide.waitFor(() => wide.hasText("0/3"));
+  assert.equal(Boolean(wide.findByTestId("session-mcp-chip-dot-warning")), false);
+
+  // Compact sheet row shows All off for 0/3 and partial text for 2/3
+  const compact = mount(t, { compact: true });
+  await compact.render();
+  await compact.waitFor(() => compact.hasText("sessionSheetDraftAllOff"));
+  assert.equal(Boolean(compact.findByTestId("session-mcp-chip-dot-warning")), false);
+
+  await wide.press("session-mcp-switch-srv-1");
+  await wide.render();
+  await wide.press("session-mcp-switch-srv-2");
+  await wide.render();
+  await compact.render();
+  await compact.waitFor(() => compact.hasText("sessionSheetDraftPartial on=2 off=1"));
+});
+
+test("applying a profile ignores deleted server IDs, shows hint, and never writes settings", async (t) => {
+  const metadataWrites = [];
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadataWrites.push(patch);
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const readySettings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+    profiles: [
+      { id: "prf-light", name: "Light", disabled: ["srv-2", "srv-deleted"] },
+    ],
+  });
+  state.settings = readySettings;
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-prf-light")));
+
+  await view.press("session-mcp-profile-prf-light");
+  await view.render();
+
+  assert.deepEqual(metadataWrites.at(-1), { mcpSwitchboardDisabled: ["srv-2"] });
+  assert.equal(readySettings.save.mock.callCount(), 0);
+  assert.equal(view.hasText("sessionProfileMissingOne"), true);
+  assert.equal(view.findByTestId("session-mcp-profile-prf-light")?.props.accessibilityState?.selected, true);
+  // Save as profile is disabled while matching an existing profile
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState?.disabled, true);
+
+  // Clicking All on clears disabled list
+  await view.press("session-mcp-profile-all-on");
+  await view.render();
+  assert.deepEqual(metadataWrites.at(-1), { mcpSwitchboardDisabled: [] });
+  assert.equal(view.findByTestId("session-mcp-profile-all-on")?.props.accessibilityState?.selected, true);
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState?.disabled, true);
+});
+
+test("save as profile validates empty/duplicate names, disables on matching combinations, and saves only profiles", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-3", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const composio = { name: "composio", enabled: true };
+  const readySettings = makeReadySettings(t, {
+    revision: "rev-9",
+    servers,
+    providers: ["claude"],
+    composio,
+    profiles: [{ id: "prf-existing", name: "Coding", disabled: ["srv-3"] }],
+  });
+  state.settings = readySettings;
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+    { id: "srv-3", name: "notion", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("3"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-save-profile-open")));
+
+  // All on -> Save as profile disabled
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState?.disabled, true);
+
+  // Match existing profile Coding (disable srv-3) -> still disabled
+  await view.press("session-mcp-switch-srv-3");
+  await view.render();
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState?.disabled, true);
+
+  // Custom combination (disable srv-2 too) -> Save as profile enabled
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState?.disabled, false);
+
+  await view.press("session-mcp-save-profile-open");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-name-input")));
+
+  // Empty name blocked
+  await view.press("session-mcp-profile-save-submit");
+  assert.equal(view.hasText("profileNameEmpty"), true);
+  assert.equal(readySettings.save.mock.callCount(), 0);
+
+  // Case-insensitive duplicate blocked
+  await act(async () => { view.findByTestId("session-mcp-profile-name-input").props.onChangeText("  coding  "); });
+  await view.press("session-mcp-profile-save-submit");
+  assert.equal(view.hasText("profileNameDuplicate"), true);
+  assert.equal(readySettings.save.mock.callCount(), 0);
+
+  // Over 40 characters blocked
+  await act(async () => { view.findByTestId("session-mcp-profile-name-input").props.onChangeText("a".repeat(41)); });
+  await view.press("session-mcp-profile-save-submit");
+  assert.equal(view.hasText("profileNameTooLong"), true);
+  assert.equal(readySettings.save.mock.callCount(), 0);
+
+  // Valid name saves ONLY profiles while keeping servers, providers, composio intact
+  await act(async () => { view.findByTestId("session-mcp-profile-name-input").props.onChangeText("  Backend  "); });
+  await view.press("session-mcp-profile-save-submit");
+  assert.equal(readySettings.save.mock.callCount(), 1);
+  const [savedValues, savedRevision] = readySettings.save.mock.calls[0].arguments;
+  assert.equal(savedRevision, "rev-9");
+  assert.deepEqual(savedValues.servers, servers);
+  assert.deepEqual(savedValues.providers, ["claude"]);
+  assert.deepEqual(savedValues.composio, composio);
+  assert.equal(savedValues.profiles.length, 2);
+  assert.equal(savedValues.profiles[0].id, "prf-existing");
+  assert.equal(savedValues.profiles[1].name, "Backend");
+  assert.equal(/^[A-Za-z0-9_-]+$/.test(savedValues.profiles[1].id), true);
+  assert.deepEqual(savedValues.profiles[1].disabled.sort(), ["srv-2", "srv-3"]);
+  assert.equal(state.toasts.includes("sessionProfileSaved"), true);
+});
+
+test("running session is strictly read-only, shows sessionDisabled without amber dot, and passes disabled to RPC", async (t) => {
+  setupRunningAgent();
+  state.composer = {
+    ...state.composer,
+    agent: {
+      ...state.composer.agent,
+      metadata: { mcpSwitchboardTag: "existing-tag", mcpSwitchboardDisabled: ["srv-2"] },
+    },
+  };
+  state.rpcImpl = async () => ({
+    record: {
+      provider: "claude",
+      openedAt: 1700000000000,
+      openReason: "create",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "injected" },
+        { id: "srv-2", name: "linear", kind: "oauth", status: "skipped", reason: "sessionDisabled" },
+      ],
+    },
+    preview: null,
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+
+  assert.deepEqual(state.rpcCalls[0], {
+    agentId: "agent-1",
+    provider: "claude",
+    cwd: "/work/app",
+    disabled: ["srv-2"],
+  });
+  assert.equal(Boolean(view.findByTestId("session-mcp-chip-dot-warning")), false);
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => view.hasText("sessionSkipSessionDisabled"));
+  assert.equal(Boolean(view.findByTestId("session-mcp-profile-bar")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-2")), false);
+});
+
+test("rejected setMetadata in locked new-workspace rolls back switch and shows locked warning banner", async (t) => {
+  const setMetadata = t.mock.fn(async () => { throw new Error("workspace locked"); });
+  state.composer = {
+    context: "new-workspace",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "nw-tag" } },
+    setMetadata,
+  };
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+    profiles: [{ id: "prf-1", name: "Coding", disabled: ["srv-2"] }],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-2")));
+
+  await view.press("session-mcp-switch-srv-2");
+  await view.waitFor(() => view.hasText("sessionBannerLocked"));
+
+  // Rolled back to checked=true and locked
+  assert.equal(view.findByTestId("session-mcp-switch-srv-2")?.props.accessibilityState?.checked, true);
+  assert.equal(view.findByTestId("session-mcp-switch-srv-2")?.props.accessibilityState?.disabled, true);
+  assert.equal(view.findByTestId("session-mcp-profile-prf-1")?.props.accessibilityState?.disabled, true);
+  assert.equal(view.hasText("2"), true);
+});
+
+test("two mounted instances of the same draft composer stay in sync via metadata", async (t) => {
+  let sharedMetadata = { mcpSwitchboardTag: "shared-draft" };
+  const makeComposer = () => ({
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: sharedMetadata },
+    setMetadata: async (patch) => {
+      sharedMetadata = { ...sharedMetadata, ...patch };
+    },
+  });
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-3", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+    { id: "srv-3", name: "notion", kind: "static" },
+  ]);
+
+  let rendered;
+  const renderPair = () => createElement("View", null,
+    createElement(TestComposerContext.Provider, { value: makeComposer() },
+      createElement(SessionMcpComposerItem, {
+        key: "toolbar-instance",
+        theme,
+        host: { id: "host-1", label: "Local" },
+        layout: { compact: false, platform: "web" },
+        onOpenSettings: () => {},
+      }),
+    ),
+    createElement(TestComposerContext.Provider, { value: makeComposer() },
+      createElement(SessionMcpComposerItem, {
+        key: "sheet-instance",
+        theme,
+        host: { id: "host-1", label: "Local" },
+        layout: { compact: true, platform: "ios" },
+        onOpenSettings: () => {},
+      }),
+    ),
+  );
+
+  await act(async () => { rendered = create(renderPair()); });
+  t.after(async () => { await act(async () => rendered?.unmount()); });
+
+  const textsOf = () => rendered.root.findAllByType("Text").map((n) => Array.isArray(n.props.children) ? n.props.children.join("") : String(n.props.children ?? ""));
+  for (let attempt = 0; attempt < 40 && !textsOf().includes("3"); attempt++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  }
+  assert.equal(textsOf().includes("3"), true);
+  assert.equal(textsOf().includes("sessionCountWillInject count=3"), true);
+
+  // Open toolbar instance and turn off srv-3
+  const chip = rendered.root.findAll((node) => node.props?.testID === "session-mcp-chip")[0];
+  await act(async () => { chip.props.onPress(); });
+  const sw = rendered.root.findAll((node) => node.props?.testID === "session-mcp-switch-srv-3")[0];
+  await act(async () => { sw.props.onPress(); });
+
+  // Propagate updated shared metadata to both instances
+  await act(async () => { rendered.update(renderPair()); });
+  for (let attempt = 0; attempt < 40 && !textsOf().includes("sessionSheetDraftPartial on=2 off=1"); attempt++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  }
+  assert.equal(textsOf().includes("2/3"), true);
+  assert.equal(textsOf().includes("sessionSheetDraftPartial on=2 off=1"), true);
+  assert.deepEqual(sharedMetadata.mcpSwitchboardDisabled, ["srv-3"]);
+});
+
+test("botSession renders muted dash chip, dedicated sheet label, and bot notice without estimated banner, switches, or profiles while keeping native config", async (t) => {
+  setupRunningAgent({ provider: "codex" });
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+    profiles: [{ id: "prf-1", name: "Coding", disabled: ["srv-1"] }],
+  });
+  state.rpcImpl = async () => ({
+    record: null,
+    preview: {
+      provider: "codex",
+      entries: [],
+      reason: "botSession",
+    },
+    native: {
+      entries: [{ name: "playwright", sources: ["~/.codex/config.toml"], conflict: false }],
+      unreadable: [],
+    },
+    changedSinceOpen: false,
+  });
+
+  const wide = mount(t, { compact: false });
+  await wide.render();
+  await wide.waitFor(() => wide.hasText("–"));
+  assert.equal(wide.hasText("~0"), false);
+  assert.equal(Boolean(wide.findByTestId("session-mcp-chip-dot-warning")), false);
+  assert.equal(Boolean(wide.findByTestId("session-mcp-chip-dot-danger")), false);
+  assert.equal(wide.findByTestId("session-mcp-chip")?.props.accessibilityLabel, "composerChipA11yBotSession");
+  assert.equal(wide.findByTestId("session-mcp-chip")?.props.style({ pressed: false }).opacity, 0.65);
+
+  await wide.press("session-mcp-chip");
+  await wide.waitFor(() => wide.hasText("sessionBannerBotSession"));
+  assert.equal(wide.hasText("sessionSubtitleBotSession provider=codex"), true);
+  assert.equal(wide.hasText("sessionBannerEstimated"), false);
+  assert.equal(wide.hasText("sessionSourceEstimated"), false);
+  assert.equal(wide.hasText("sessionGroupPlugin"), false);
+  assert.equal(wide.hasText("sessionEmptyTitle"), false);
+  assert.equal(Boolean(wide.findByTestId("session-mcp-profile-bar")), false);
+  assert.equal(Boolean(wide.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(wide.hasText("sessionGroupNative"), true);
+  assert.equal(wide.hasText("playwright"), true);
+
+  const compact = mount(t, { compact: true });
+  await compact.render();
+  await compact.waitFor(() => compact.hasText("sessionSheetBotSession"));
+  assert.equal(Boolean(compact.findByTestId("session-mcp-sheet-row")), true);
+  assert.equal(Boolean(compact.findByTestId("session-mcp-chip-dot-warning")), false);
+  assert.equal(Boolean(compact.findByTestId("session-mcp-chip-dot-danger")), false);
+});
+
+test("regression: applying a profile and toggling another entry preserve disabled IDs of temporarily unavailable entries", async (t) => {
+  const metadataWrites = [];
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadataWrites.push(patch);
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-oauth-off", name: "figma", enabled: true, config: { type: "http", url: "https://figma.test/mcp" }, auth: "oauth" },
+    ],
+    profiles: [
+      { id: "prf-keep-oauth", name: "NoFigma", disabled: ["srv-oauth-off", "srv-deleted"] },
+    ],
+  });
+  state.rpcImpl = async ({ disabled = [] } = {}) => {
+    const off = new Set(disabled);
+    return {
+      record: null,
+      preview: {
+        provider: "claude",
+        entries: [
+          { id: "srv-1", name: "github", kind: "static", ...(off.has("srv-1") ? { status: "skipped", reason: "sessionDisabled" } : { status: "injected" }) },
+          { id: "srv-2", name: "linear", kind: "static", ...(off.has("srv-2") ? { status: "skipped", reason: "sessionDisabled" } : { status: "injected" }) },
+          // Even when OAuth is currently signed out (not toggleable before applying), applying the profile must keep srv-oauth-off in metadata.
+          { id: "srv-oauth-off", name: "figma", kind: "oauth", status: "skipped", reason: "oauthUnavailable" },
+        ],
+      },
+      native: { entries: [], unreadable: [] },
+      changedSinceOpen: false,
+    };
+  };
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-prf-keep-oauth")));
+
+  // Apply profile: deleted ID dropped, temporarily unavailable OAuth ID preserved!
+  await view.press("session-mcp-profile-prf-keep-oauth");
+  await view.render();
+  assert.deepEqual(metadataWrites.at(-1), { mcpSwitchboardDisabled: ["srv-oauth-off"] });
+
+  // Toggle an unrelated entry OFF: srv-oauth-off must still stay in metadata!
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  assert.deepEqual([...metadataWrites.at(-1).mcpSwitchboardDisabled].sort(), ["srv-2", "srv-oauth-off"]);
+
+  // Toggle srv-2 back ON: srv-oauth-off must STILL stay in metadata!
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  assert.deepEqual(metadataWrites.at(-1), { mcpSwitchboardDisabled: ["srv-oauth-off"] });
+});
+
+test("regression: disabling 257+ entries and applying a 257-entry profile write the full disabled list to metadata", async (t) => {
+  const existing256 = Array.from({ length: 256 }, (_, i) => `srv-old-${i}`);
+  const metadataWrites = [];
+  let metadata = { mcpSwitchboardTag: "draft-tag", mcpSwitchboardDisabled: existing256 };
+  const setMetadata = t.mock.fn(async (patch) => {
+    metadataWrites.push(patch);
+    metadata = { ...metadata, ...patch };
+    state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+  });
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata,
+  };
+  const servers = [
+    ...existing256.map((id) => ({ id, name: id, enabled: true, config: { type: "stdio", command: "npx" } })),
+    { id: "srv-257", name: "extra-server", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  state.settings = makeReadySettings(t, {
+    servers,
+    profiles: [
+      { id: "prf-257", name: "LargeSet", disabled: [...existing256, "srv-257"] },
+    ],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-257", name: "extra-server", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1/257"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-257")));
+
+  // Turning off the 257th entry writes all 257 IDs without error banner
+  await view.press("session-mcp-switch-srv-257");
+  await view.render();
+  assert.equal(setMetadata.mock.callCount(), 1);
+  assert.equal(metadata.mcpSwitchboardDisabled.length, 257);
+  assert.deepEqual(metadata.mcpSwitchboardDisabled, [...existing256, "srv-257"]);
+  assert.equal(view.hasText("sessionBannerLocked"), false);
+  assert.equal(view.findByTestId("session-mcp-switch-srv-257")?.props.accessibilityState?.checked, false);
+
+  // Applying a profile with 257 entries also writes the full list
+  await view.press("session-mcp-profile-all-on");
+  await view.render();
+  assert.deepEqual(metadata.mcpSwitchboardDisabled, []);
+  await view.press("session-mcp-profile-prf-257");
+  await view.render();
+  assert.equal(metadata.mcpSwitchboardDisabled.length, 257);
+  assert.deepEqual(metadata.mcpSwitchboardDisabled, [...existing256, "srv-257"]);
+});
+
+test("regression: running agent without resolved agentId does not send preview RPC or show estimated count", async (t) => {
+  // Case 1: mounted in agent context while useAgents has not matched yet
+  state.composer = {
+    context: "agent",
+    agent: { provider: "codex", model: "gpt-5", mode: null, thinking: null, options: {}, metadata: {} },
+    setMetadata: async () => {},
+  };
+  state.agents = [];
+  state.agentMap = new Map();
+  state.rpcImpl = async () => ({
+    record: null,
+    preview: {
+      provider: "codex",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "injected" },
+        { id: "srv-2", name: "linear", kind: "static", status: "injected" },
+      ],
+    },
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const pendingView = mount(t);
+  await pendingView.render();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  assert.equal(state.rpcCalls.length, 0);
+  assert.equal(pendingView.hasText("···"), true);
+  assert.equal(pendingView.hasText("~2"), false);
+
+  await pendingView.press("session-mcp-chip");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  assert.equal(state.rpcCalls.length, 0);
+  assert.equal(pendingView.hasText("sessionLoading"), true);
+  assert.equal(pendingView.hasText("sessionBannerEstimated"), false);
+
+  // Case 2: tag write rejected in agent context -> does not send preview RPC, shows error instead of estimated
+  state.composer = {
+    context: "agent",
+    agent: { provider: "codex", model: "gpt-5", mode: null, thinking: null, options: {}, metadata: {} },
+    setMetadata: async () => { throw new Error("locked"); },
+  };
+  const rejectedView = mount(t);
+  await rejectedView.render();
+  await rejectedView.waitFor(() => rejectedView.hasText("!"));
+  assert.equal(state.rpcCalls.length, 0);
+  assert.equal(rejectedView.hasText("~2"), false);
+
+  await rejectedView.press("session-mcp-chip");
+  await rejectedView.waitFor(() => rejectedView.hasText("sessionLoadError"));
+  assert.equal(rejectedView.hasText("sessionBannerEstimated"), false);
+});
+
+test("draft update profile appears only after applying a profile and changing switches, hides after All on, preserves non-toggleable entries, cleans deleted IDs, and uses inline confirmation", async (t) => {
+  const metadataWrites = [];
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadataWrites.push(patch);
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-global-off", name: "slack", enabled: false, config: { type: "stdio", command: "npx" } },
+    { id: "srv-oauth-off", name: "figma", enabled: true, config: { type: "http", url: "https://figma.test/mcp" }, auth: "oauth" },
+  ];
+  const readySettings = makeReadySettings(t, {
+    revision: "rev-10",
+    servers,
+    profiles: [
+      { id: "prf-1", name: "Coding", disabled: ["srv-2", "srv-global-off", "srv-oauth-off", "srv-deleted"] },
+    ],
+  });
+  state.settings = readySettings;
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+    { id: "srv-global-off", name: "slack", kind: "static", fixedReason: "entryDisabled" },
+    { id: "srv-oauth-off", name: "figma", kind: "oauth", fixedReason: "oauthUnavailable" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-prf-1")));
+
+  // Initially no update button even if user toggles without having applied a profile
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), false);
+  await view.press("session-mcp-switch-srv-1");
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), false);
+
+  // Apply Coding -> exact match, still no update button
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), false);
+
+  // Toggle github OFF -> update button appears alongside Save as profile
+  await view.press("session-mcp-switch-srv-1");
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), true);
+  assert.equal(Boolean(view.findByTestId("session-mcp-save-profile-open")), true);
+
+  // Clicking All on clears applied source and hides update button
+  await view.press("session-mcp-profile-all-on");
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), false);
+
+  // Re-apply Coding, toggle github OFF, open inline confirmation (single Modal only)
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+  await view.press("session-mcp-switch-srv-1");
+  await view.render();
+  await view.press("session-mcp-update-profile-open");
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-confirm")), true);
+  assert.equal(view.modalCount(), 1);
+  assert.equal(view.hasText("sessionProfileUpdateCleanMissingOne"), true);
+
+  // Confirm update -> preserves non-toggleable entries (srv-global-off & srv-oauth-off), applies toggleable switches (srv-1 & srv-2), drops srv-deleted
+  await view.press("session-mcp-profile-update-submit");
+  assert.equal(readySettings.save.mock.callCount(), 1);
+  const [savedValues, savedRev] = readySettings.save.mock.calls[0].arguments;
+  assert.equal(savedRev, "rev-10");
+  assert.deepEqual(
+    [...savedValues.profiles[0].disabled].sort(),
+    ["srv-1", "srv-2", "srv-global-off", "srv-oauth-off"],
+  );
+  assert.equal(state.toasts.includes("profileUpdated name=Coding"), true);
+  // No new metadata keys added
+  for (const patch of metadataWrites) {
+    assert.deepEqual(Object.keys(patch), ["mcpSwitchboardDisabled"]);
+  }
+});
+
+test("draft update profile blocks concurrent modification or deletion without calling save", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const initialSettings = makeReadySettings(t, {
+    revision: "rev-1",
+    servers,
+    profiles: [{ id: "prf-1", name: "Coding", disabled: ["srv-2"] }],
+  });
+  state.settings = initialSettings;
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-prf-1")));
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+  await view.press("session-mcp-switch-srv-1");
+  await view.render();
+  await view.press("session-mcp-update-profile-open");
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-confirm")), true);
+
+  // Profile modified elsewhere before user clicks Confirm update
+  const changedSettings = makeReadySettings(t, {
+    revision: "rev-2",
+    servers,
+    profiles: [{ id: "prf-1", name: "CodingRenamed", disabled: ["srv-2"] }],
+  });
+  state.settings = changedSettings;
+  await view.render();
+
+  await view.press("session-mcp-profile-update-submit");
+  assert.equal(initialSettings.save.mock.callCount(), 0);
+  assert.equal(changedSettings.save.mock.callCount(), 0);
+  assert.equal(view.hasText("sessionProfileUpdateConflict"), true);
+  assert.equal(view.findByTestId("session-mcp-profile-update-submit")?.props.accessibilityState?.disabled, true);
+});
+
+test("session card search appears at 8+ plugin entries, keeps hidden states/counts, applies full-list actions, shows empty state, and clears on close", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-search-tag" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const makeList = (count) => Array.from({ length: count }, (_, idx) => ({
+    id: `srv-${idx + 1}`,
+    name: idx === 0 ? "Alpha-Git" : idx === 1 ? "Beta-Notion" : `tool-${idx + 1}`,
+    kind: "static",
+  }));
+
+  // 7 entries -> no search input
+  state.settings = makeReadySettings(t, {
+    servers: makeList(7).map((s) => ({ id: s.id, name: s.name, enabled: true, config: { type: "stdio", command: "npx" } })),
+  });
+  state.rpcImpl = makeDraftPreviewRpc(makeList(7));
+
+  const smallView = mount(t);
+  await smallView.render();
+  await smallView.waitFor(() => smallView.hasText("7"));
+  await smallView.press("session-mcp-chip");
+  await smallView.waitFor(() => Boolean(smallView.findByTestId("session-mcp-switch-srv-1")));
+  assert.equal(Boolean(smallView.findByTestId("session-mcp-search")), false);
+
+  // 8 entries -> search input shown
+  const eight = makeList(8);
+  const readySettings = makeReadySettings(t, {
+    revision: "rev-8",
+    servers: eight.map((s) => ({ id: s.id, name: s.name, enabled: true, config: { type: "stdio", command: "npx" } })),
+    profiles: [{ id: "prf-1", name: "Base", disabled: ["srv-1"] }],
+  });
+  state.settings = readySettings;
+  state.rpcImpl = makeDraftPreviewRpc(eight);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("8"));
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-search")));
+
+  // Apply Base (turns srv-1 off), then filter to "beta" (hides srv-1)
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+  await act(async () => { view.findByTestId("session-mcp-search").props.onChangeText("BETA"); });
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-2")), true);
+
+  // Toggle Beta-Notion off while Alpha-Git is hidden -> count reflects full list (6/8)
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  assert.equal(view.hasText("6/8"), true);
+  assert.deepEqual([...metadata.mcpSwitchboardDisabled].sort(), ["srv-1", "srv-2"]);
+
+  // Update Base while filtered -> writes full disabled list (both hidden srv-1 and visible srv-2)
+  await view.press("session-mcp-update-profile-open");
+  await view.press("session-mcp-profile-update-submit");
+  assert.equal(readySettings.save.mock.callCount(), 1);
+  assert.deepEqual([...readySettings.save.mock.calls[0].arguments[0].profiles[0].disabled].sort(), ["srv-1", "srv-2"]);
+
+  // No matching servers shows empty message
+  await act(async () => { view.findByTestId("session-mcp-search").props.onChangeText("no-match-xyz"); });
+  assert.equal(view.hasText("noMatchingServers"), true);
+
+  // Clicking All on while filtered resets full list (including hidden entries)
+  await view.press("session-mcp-profile-all-on");
+  await view.render();
+  assert.deepEqual(metadata.mcpSwitchboardDisabled, []);
+  assert.equal(view.hasText("8"), true);
+
+  // Closing and reopening clears search query
+  await act(async () => { view.findModal().props.onOpenChange(false); });
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-search")));
+  assert.equal(view.findByTestId("session-mcp-search")?.props.value, "");
+});
+
+test("regression: globally enabled oauthUnavailable entry stays toggleable in draft, keeps reason during optimistic toggle-on, and updates profile cleanly", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-oauth-toggle" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-oauth", name: "figma", enabled: true, config: { type: "http", url: "https://figma.test/mcp" }, auth: "oauth" },
+    { id: "srv-global-off", name: "slack", enabled: false, config: { type: "stdio", command: "npx" } },
+  ];
+  const readySettings = makeReadySettings(t, {
+    revision: "rev-1",
+    servers,
+    profiles: [{ id: "prf-1", name: "NoFigma", disabled: ["srv-oauth", "srv-global-off"] }],
+  });
+  state.settings = readySettings;
+
+  let holdNextRpc = false;
+  let releaseRpc;
+  state.rpcImpl = async ({ disabled = [] } = {}) => {
+    const build = () => {
+      const off = new Set(disabled);
+      return {
+        record: null,
+        preview: {
+          provider: "claude",
+          entries: [
+            { id: "srv-1", name: "github", kind: "static", ...(off.has("srv-1") ? { status: "skipped", reason: "sessionDisabled" } : { status: "injected" }) },
+            { id: "srv-oauth", name: "figma", kind: "oauth", status: "skipped", reason: off.has("srv-oauth") ? "sessionDisabled" : "oauthUnavailable" },
+            { id: "srv-global-off", name: "slack", kind: "static", status: "skipped", reason: "entryDisabled" },
+          ],
+        },
+        native: { entries: [], unreadable: [] },
+        changedSinceOpen: false,
+      };
+    };
+    if (holdNextRpc) {
+      holdNextRpc = false;
+      return new Promise((resolve) => { releaseRpc = () => resolve(build()); });
+    }
+    return build();
+  };
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-oauth")));
+  assert.equal(view.findByTestId("session-mcp-switch-srv-oauth")?.props.accessibilityState?.checked, true);
+  assert.equal(view.hasText("sessionSkipOAuthUnavailable"), true);
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-global-off")), false);
+
+  // Apply profile (disables srv-oauth)
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+  await view.waitFor(() => view.hasText("sessionSkipSessionDisabled"));
+  assert.equal(view.findByTestId("session-mcp-switch-srv-oauth")?.props.accessibilityState?.checked, false);
+
+  // Toggle srv-oauth back ON while RPC is still in-flight: shows loading instead of stale/fabricated injected
+  holdNextRpc = true;
+  await view.press("session-mcp-switch-srv-oauth");
+  await view.render();
+  assert.equal(view.findByTestId("session-mcp-switch-srv-oauth")?.props.accessibilityState?.checked, true);
+  assert.equal(view.hasText("sessionLoading"), true);
+  assert.equal(view.hasText("sessionSkipOAuthUnavailable"), false);
+  assert.equal(view.hasText("2"), false);
+
+  await act(async () => releaseRpc());
+  await view.render();
+  assert.equal(view.hasText("sessionLoading"), false);
+  assert.equal(view.hasText("sessionSkipOAuthUnavailable"), true);
+
+  // Updating profile removes srv-oauth (now toggled ON) while preserving globally disabled srv-global-off
+  await view.press("session-mcp-update-profile-open");
+  await view.press("session-mcp-profile-update-submit");
+  assert.equal(readySettings.save.mock.callCount(), 1);
+  assert.deepEqual(readySettings.save.mock.calls[0].arguments[0].profiles[0].disabled, ["srv-global-off"]);
+});
+
+test("regression: server deleted while update confirmation is open is omitted when saving profile", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-del-confirm" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const srv1 = { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } };
+  const srv2 = { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } };
+  const srv3 = { id: "srv-3", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } };
+  const profile = { id: "prf-1", name: "Coding", disabled: ["srv-2"] };
+  state.settings = makeReadySettings(t, {
+    revision: "rev-1",
+    servers: [srv1, srv2, srv3],
+    profiles: [profile],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+    { id: "srv-3", name: "notion", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("3"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-prf-1")));
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+  await view.press("session-mcp-switch-srv-1");
+  await view.render();
+  await view.press("session-mcp-switch-srv-3");
+  await view.render();
+  await view.press("session-mcp-update-profile-open");
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-confirm")), true);
+
+  // While confirmation is open, srv-1 is deleted from settings (profile itself unchanged)
+  const afterDelete = makeReadySettings(t, {
+    revision: "rev-2",
+    servers: [srv2, srv3],
+    profiles: [profile],
+  });
+  state.settings = afterDelete;
+  await view.render();
+
+  await view.press("session-mcp-profile-update-submit");
+  assert.equal(afterDelete.save.mock.callCount(), 1);
+  assert.deepEqual([...afterDelete.save.mock.calls[0].arguments[0].profiles[0].disabled].sort(), ["srv-2", "srv-3"]);
+});
+
+test("regression: external edit to applied profile hides update button when draft is untouched and blocks submit if draft was edited", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-ext-edit" };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  state.settings = makeReadySettings(t, {
+    revision: "rev-1",
+    servers,
+    profiles: [{ id: "prf-1", name: "Coding", disabled: ["srv-2"] }],
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "linear", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-prf-1")));
+  await view.press("session-mcp-profile-prf-1");
+  await view.render();
+
+  // Another client edits Coding while the draft switches remain untouched -> no Update button!
+  const editedElsewhere = makeReadySettings(t, {
+    revision: "rev-2",
+    servers,
+    profiles: [{ id: "prf-1", name: "Coding", disabled: ["srv-1"] }],
+  });
+  state.settings = editedElsewhere;
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), false);
+
+  // Now the user actually edits the draft (turns srv-1 off too) -> Update button appears, but submit is blocked as conflict
+  await view.press("session-mcp-switch-srv-1");
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-update-profile-open")), true);
+  await view.press("session-mcp-update-profile-open");
+  await view.press("session-mcp-profile-update-submit");
+  assert.equal(editedElsewhere.save.mock.callCount(), 0);
+  assert.equal(view.hasText("sessionProfileUpdateConflict"), true);
+});
+
+test("regression: switching from draft with loaded preview to agent context without agentId clears stale preview and shows loading", async (t) => {
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "tag-transition" } },
+    setMetadata: async () => {},
+  };
+  state.rpcImpl = async () => ({
+    record: null,
+    preview: {
+      provider: "claude",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "injected" },
+        { id: "srv-2", name: "linear", kind: "static", status: "injected" },
+      ],
+    },
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => view.hasText("github"));
+
+  // Transition to running agent context before agentId has been resolved
+  state.composer = {
+    context: "agent",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "tag-transition" } },
+    setMetadata: async () => {},
+  };
+  state.agents = [];
+  state.agentMap = new Map();
+  await view.render();
+
+  assert.equal(view.hasText("···"), true);
+  assert.equal(view.hasText("~2"), false);
+  assert.equal(view.hasText("sessionLoading"), true);
+  assert.equal(view.hasText("github"), false);
+  assert.equal(view.hasText("sessionBannerEstimated"), false);
+});
+
+test("regression: one disabled static entry plus one enabled signed-out OAuth entry shows 1/2 and partial summary, never All off", async (t) => {
+  let metadata = { mcpSwitchboardTag: "draft-switch-count", mcpSwitchboardDisabled: ["srv-1"] };
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata },
+    setMetadata: async (patch) => {
+      metadata = { ...metadata, ...patch };
+      state.composer = { ...state.composer, agent: { ...state.composer.agent, metadata } };
+    },
+  };
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-oauth", name: "figma", enabled: true, config: { type: "http", url: "https://figma.test/mcp" }, auth: "oauth" },
+    ],
+  });
+  state.rpcImpl = async () => ({
+    record: null,
+    preview: {
+      provider: "claude",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "skipped", reason: "sessionDisabled" },
+        { id: "srv-oauth", name: "figma", kind: "oauth", status: "skipped", reason: "oauthUnavailable" },
+      ],
+    },
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const wide = mount(t, { compact: false });
+  await wide.render();
+  await wide.waitFor(() => wide.hasText("1/2"));
+  assert.equal(wide.hasText("0/2"), false);
+
+  await wide.press("session-mcp-chip");
+  await wide.waitFor(() => Boolean(wide.findByTestId("session-mcp-save-profile-open")));
+  await wide.press("session-mcp-save-profile-open");
+  assert.equal(wide.hasText("sessionProfileSaveSummary on=1 off=1"), true);
+  assert.equal(wide.hasText("sessionProfileSaveSummaryAllOff off=1"), false);
+
+  const compact = mount(t, { compact: true });
+  await compact.render();
+  await compact.waitFor(() => compact.hasText("sessionSheetDraftPartial on=1 off=1"));
+  assert.equal(compact.hasText("sessionSheetDraftAllOff"), false);
+});
+
+test("regression: disabling current provider in settings immediately makes draft switches non-toggleable", async (t) => {
+  const setMetadata = t.mock.fn(async () => {});
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "draft-prov" } },
+    setMetadata,
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  state.settings = makeReadySettings(t, {
+    revision: "rev-1",
+    providers: ["claude"],
+    servers,
+  });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-1")));
+
+  // Another client removes "claude" from settings.values.providers while preview is still stale
+  state.settings = makeReadySettings(t, {
+    revision: "rev-2",
+    providers: ["codex"],
+    servers,
+  });
+  await view.render();
+
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-profile-bar")), false);
+  assert.equal(view.hasText("sessionBannerProviderOff provider=claude"), true);
+  assert.equal(view.hasText("sessionSkipProviderDisabled"), true);
+  assert.equal(view.allTexts().some((text) => text.includes("sessionCountWillInject")), false);
+  assert.equal(view.hasText("sessionStatusWillInject"), false);
+  assert.equal(view.hasText("0"), true);
+  assert.equal(setMetadata.mock.callCount(), 0);
+});
+
+test("regression: draft renders preview read-only without switches or metadata writes while settings are not ready", async (t) => {
+  const setMetadata = t.mock.fn(async () => {});
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "draft-not-ready" } },
+    setMetadata,
+  };
+  state.settings = { status: "loading", saving: false, saveError: null };
+  state.rpcImpl = async () => ({
+    record: null,
+    preview: {
+      provider: "claude",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "injected" },
+      ],
+    },
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => view.hasText("github"));
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-profile-bar")), false);
+  assert.equal(setMetadata.mock.callCount(), 0);
+});
+
+test("regression: rendered zh-CN and en switch-count copy describes switch state, not injection count", async (t) => {
+  state.composer = {
+    context: "draft",
+    agent: {
+      provider: "claude",
+      model: "opus",
+      mode: null,
+      thinking: null,
+      options: {},
+      metadata: { mcpSwitchboardTag: "draft-copy", mcpSwitchboardDisabled: ["srv-1"] },
+    },
+    setMetadata: async () => {},
+  };
+  state.settings = makeReadySettings(t, {
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "srv-oauth", name: "figma", enabled: true, config: { type: "http", url: "https://figma.test/mcp" }, auth: "oauth" },
+    ],
+  });
+  state.rpcImpl = async () => ({
+    record: null,
+    preview: {
+      provider: "claude",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "skipped", reason: "sessionDisabled" },
+        { id: "srv-oauth", name: "figma", kind: "oauth", status: "skipped", reason: "oauthUnavailable" },
+      ],
+    },
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  // zh-CN rendered copy
+  state.formatLocale = "zh-CN";
+  const compactZh = mount(t, { compact: true });
+  await compactZh.render();
+  await compactZh.waitFor(() => compactZh.allTexts().some((text) => text.includes("已关 1 个")));
+  assert.equal(compactZh.allTexts().some((text) => text.includes("将注入 1 个")), false);
+  assert.equal(compactZh.hasText("开启 1 个 · 已关 1 个"), true);
+
+  const wideZh = mount(t, { compact: false });
+  await wideZh.render();
+  await wideZh.waitFor(() => wideZh.hasText("1/2"));
+  const chipLabelZh = wideZh.findByTestId("session-mcp-chip")?.props.accessibilityLabel ?? "";
+  assert.equal(chipLabelZh.includes("将注入"), false);
+  assert.equal(chipLabelZh.includes("开启 1 / 2 个"), true);
+
+  // en rendered copy
+  state.formatLocale = "en";
+  const wideEn = mount(t, { compact: false });
+  await wideEn.render();
+  await wideEn.waitFor(() => wideEn.hasText("1/2"));
+  const chipLabelEn = wideEn.findByTestId("session-mcp-chip")?.props.accessibilityLabel ?? "";
+  assert.equal(chipLabelEn.includes("will be injected"), false);
+  assert.equal(chipLabelEn.includes("1 of 2 switches on"), true);
+});
+
+test("regression: switching draft from enabled claude to disabled codex disables switches while stale preview is in-flight", async (t) => {
+  const setMetadata = t.mock.fn(async () => {});
+  state.composer = {
+    context: "draft",
+    agent: { provider: "claude", model: "opus", mode: null, thinking: null, options: {}, metadata: { mcpSwitchboardTag: "draft-switch-provider" } },
+    setMetadata,
+  };
+  state.settings = makeReadySettings(t, {
+    providers: ["claude"],
+    servers: [
+      { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+  });
+
+  let releaseCodexRpc;
+  state.rpcImpl = async ({ provider } = {}) => {
+    if (provider === "codex") {
+      return new Promise((resolve) => {
+        releaseCodexRpc = () => resolve({
+          record: null,
+          preview: {
+            provider: "codex",
+            reason: "providerDisabled",
+            entries: [{ id: "srv-1", name: "github", kind: "static", status: "skipped", reason: "providerDisabled" }],
+          },
+          native: { entries: [], unreadable: [] },
+          changedSinceOpen: false,
+        });
+      });
+    }
+    return {
+      record: null,
+      preview: {
+        provider: "claude",
+        entries: [{ id: "srv-1", name: "github", kind: "static", status: "injected" }],
+      },
+      native: { entries: [], unreadable: [] },
+      changedSinceOpen: false,
+    };
+  };
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+
+  // Switch draft composer provider to disabled "codex" while RPC is held in-flight
+  state.composer = {
+    ...state.composer,
+    agent: { ...state.composer.agent, provider: "codex", model: "gpt-5" },
+  };
+  await view.render();
+  await view.press("session-mcp-chip");
+
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-profile-bar")), false);
+  assert.equal(view.hasText("sessionBannerProviderOff provider=codex"), true);
+  assert.equal(setMetadata.mock.callCount(), 0);
+
+  // Release RPC -> still cleanly renders providerDisabled for codex
+  await act(async () => releaseCodexRpc());
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+  assert.equal(view.hasText("sessionBannerProviderOff provider=codex"), true);
+  assert.equal(view.hasText("sessionSkipProviderDisabled"), true);
+});
+
+test("regression: wide-screen Open settings waits until modal content unmounts before calling onOpenSettings", async (t) => {
+  state.delayModalUnmount = true;
+  setupRunningAgent();
+  state.rpcImpl = async () => ({
+    record: {
+      provider: "claude",
+      openedAt: 1700000000000,
+      openReason: "create",
+      entries: [{ id: "srv-1", name: "github", kind: "static", status: "injected" }],
+    },
+    preview: null,
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const view = mount(t, { compact: false });
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findModal()));
+  assert.equal(view.findModal()?.props.open, true);
+
+  // Clicking Open settings starts closing the modal, but MUST NOT call onOpenSettings while modal content is still mounted
+  await view.press("session-mcp-open-settings");
+  assert.equal(view.findModal()?.props.open, false);
+  assert.equal(view.openSettings.mock.callCount(), 0);
+
+  // Once the exit animation finishes and modal content actually unmounts, onOpenSettings fires
+  await flushModalCloses();
+  assert.equal(Boolean(view.findModal()), false);
+  assert.equal(view.openSettings.mock.callCount(), 1);
+
+  // Normal close via onOpenChange(false) does NOT trigger onOpenSettings on unmount
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findModal()));
+  await act(async () => { view.findModal().props.onOpenChange(false); });
+  await flushModalCloses();
+  assert.equal(Boolean(view.findModal()), false);
+  assert.equal(view.openSettings.mock.callCount(), 1);
+});
+
+test("inSheet mode hides Open settings button and displays settings path hint instead", async (t) => {
+  setupRunningAgent();
+  state.rpcImpl = async () => ({
+    record: {
+      provider: "claude",
+      openedAt: 1700000000000,
+      openReason: "create",
+      entries: [{ id: "srv-1", name: "github", kind: "static", status: "injected" }],
+    },
+    preview: null,
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  // Mobile compact sheet
+  const compact = mount(t, { compact: true });
+  await compact.render();
+  await compact.waitFor(() => Boolean(compact.findByTestId("session-mcp-sheet-row")));
+  await compact.press("session-mcp-sheet-row");
+  await compact.waitFor(() => Boolean(compact.findModal()));
+  assert.equal(Boolean(compact.findByTestId("session-mcp-open-settings")), false);
+  assert.equal(Boolean(compact.findByTestId("session-mcp-settings-path-hint")), true);
+  assert.equal(compact.hasText("sessionSettingsPathHint"), true);
+
+  // Desktop ~800px overflow sheet (compact=false, measured width >= 200)
+  const overflow = mount(t, { compact: false });
+  await overflow.render();
+  await overflow.waitFor(() => overflow.hasText("1"));
+  await overflow.layoutWidth(460);
+  await overflow.press("session-mcp-sheet-row");
+  await overflow.waitFor(() => Boolean(overflow.findModal()));
+  assert.equal(Boolean(overflow.findByTestId("session-mcp-open-settings")), false);
+  assert.equal(Boolean(overflow.findByTestId("session-mcp-settings-path-hint")), true);
+  assert.equal(overflow.hasText("sessionSettingsPathHint"), true);
+});
+
+test("session card SearchInput suppresses inner focus outline and highlights outer rounded border on focus", async (t) => {
+  setupRunningAgent();
+  const entries = Array.from({ length: 8 }, (_, idx) => ({
+    id: `srv-${idx + 1}`,
+    name: `server-${idx + 1}`,
+    kind: "static",
+    status: "injected",
+  }));
+  state.rpcImpl = async () => ({
+    record: { provider: "claude", openedAt: 1700000000000, openReason: "create", entries },
+    preview: null,
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("8"));
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-search")));
+
+  const findSearchInput = () => view.findModal().findAllByType("TextInput").find((node) => node.props.testID === "session-mcp-search");
+  const container = () => view.findByTestId("session-mcp-search-container");
+  assert.equal(findSearchInput()?.props.style.outlineWidth, 0);
+  assert.equal(findSearchInput()?.props.style.outlineColor, "transparent");
+  assert.equal(container()?.props.style.borderColor, theme.colors.border);
+
+  await act(async () => { findSearchInput().props.onFocus(); });
+  assert.equal(container()?.props.style.borderColor, theme.colors.accent);
+
+  await act(async () => { findSearchInput().props.onBlur(); });
+  assert.equal(container()?.props.style.borderColor, theme.colors.border);
+});
+
+test("regression: draft Save as profile re-checks duplicate combination and all-on against latest settings before saving", async (t) => {
+  state.composer = {
+    context: "draft",
+    agent: {
+      provider: "claude",
+      model: "opus",
+      mode: null,
+      thinking: null,
+      options: {},
+      metadata: { mcpSwitchboardTag: "draft-save-race", mcpSwitchboardDisabled: ["srv-1"] },
+    },
+    setMetadata: async () => {},
+  };
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const saveSpy = t.mock.fn(async () => true);
+  state.settings = makeReadySettings(t, { revision: "rev-1", servers, profiles: [], saveImpl: saveSpy });
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "notion", kind: "static" },
+  ]);
+
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1/2"));
+
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-save-profile-open")));
+  await view.press("session-mcp-save-profile-open");
+
+  const nameInput = view.findModal().findAllByType("TextInput")
+    .find((node) => node.props.testID === "session-mcp-profile-name-input");
+  await act(async () => { nameInput.props.onChangeText("RaceCopy"); });
+
+  // Race 1: a new settings object (rev-2) arrives with a profile matching the current switches;
+  // render it and trigger submit in layout phase, before the passive effect cleans up the old save form.
+  state.settings = makeReadySettings(t, {
+    revision: "rev-2",
+    servers,
+    profiles: [{ id: "prf-remote", name: "RemoteSame", disabled: ["srv-1"] }],
+    saveImpl: saveSpy,
+  });
+  let submittedRace1 = false;
+  await view.renderBeforeEffects(() => {
+    assert.equal(view.hasText("RemoteSame"), true);
+    const submitBtn = view.findByTestId("session-mcp-profile-save-submit");
+    assert.equal(Boolean(submitBtn), true);
+    submittedRace1 = true;
+    submitBtn.props.onPress();
+  });
+  assert.equal(submittedRace1, true);
+  assert.equal(saveSpy.mock.callCount(), 0);
+  assert.equal(Boolean(view.findByTestId("session-mcp-save-profile-form")), false);
+
+  // Race 2: reopen save form on rev-3 (clean profiles), then a new settings object (rev-4) disables srv-1
+  // so effective switches become all-on; render rev-4 and submit before the passive effect closes the form.
+  state.settings = makeReadySettings(t, { revision: "rev-3", servers, profiles: [], saveImpl: saveSpy });
+  await view.render();
+  await view.press("session-mcp-save-profile-open");
+  const nameInput2 = view.findModal().findAllByType("TextInput")
+    .find((node) => node.props.testID === "session-mcp-profile-name-input");
+  await act(async () => { nameInput2.props.onChangeText("AllOnRace"); });
+
+  state.settings = makeReadySettings(t, {
+    revision: "rev-4",
+    servers: [
+      { id: "srv-1", name: "github", enabled: false, config: { type: "stdio", command: "npx" } },
+      { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+    ],
+    profiles: [],
+    saveImpl: saveSpy,
+  });
+  let submittedRace2 = false;
+  await view.renderBeforeEffects(() => {
+    const submitBtn = view.findByTestId("session-mcp-profile-save-submit");
+    assert.equal(Boolean(submitBtn), true);
+    submittedRace2 = true;
+    submitBtn.props.onPress();
+  });
+  assert.equal(submittedRace2, true);
+  assert.equal(saveSpy.mock.callCount(), 0);
+  assert.equal(Boolean(view.findByTestId("session-mcp-save-profile-form")), false);
 });

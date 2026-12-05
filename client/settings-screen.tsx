@@ -27,6 +27,7 @@ import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 import { messages } from "./messages";
 import { CredentialActions } from "./oauth-panel";
+import { ProfilesSection } from "./profiles-section";
 import { ServerCard } from "./server-card";
 import { ServerEditor } from "./server-editor";
 
@@ -375,6 +376,14 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           </View>
         ) : null}
       </SettingsSection>
+
+      <ProfilesSection
+        theme={theme}
+        compact={layout.compact}
+        values={values}
+        busy={busy}
+        onSaveProfiles={(nextProfiles) => commit({ ...baseValues, profiles: nextProfiles })}
+      />
 
       {ready ? <ComposioPanel theme={theme} hostId={host.id} hostLabel={host.label} compact={layout.compact}
         config={values.composio} names={staticNames} revision={settings.revision} saving={busy}

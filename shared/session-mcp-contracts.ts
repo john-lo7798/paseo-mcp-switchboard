@@ -1,8 +1,18 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { switchboardEntryId } from "./switchboard.ts";
+
+export { COMPOSIO_SERVER_ID } from "./switchboard.ts";
+
+export const SESSION_DISABLED_KEY = "mcpSwitchboardDisabled";
+
+export function parseSessionDisabled(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && switchboardEntryId.safeParse(id).success))];
+}
 
 export const sessionMcpSkipReason = z.enum([
-  "providerDisabled", "entryDisabled", "oauthUnavailable", "gatewayUnavailable", "composioUnavailable",
+  "providerDisabled", "entryDisabled", "sessionDisabled", "oauthUnavailable", "gatewayUnavailable", "composioUnavailable",
 ]);
 const sessionMcpEntry = z.object({
   id: z.string(),
@@ -14,7 +24,7 @@ const sessionMcpEntry = z.object({
 const sessionMcpPreview = z.object({
   provider: z.string(),
   entries: z.array(sessionMcpEntry),
-  reason: z.enum(["providerDisabled", "settingsUnavailable"]).optional(),
+  reason: z.enum(["providerDisabled", "settingsUnavailable", "botSession"]).optional(),
 });
 const sessionMcpRecord = sessionMcpPreview.extend({
   openedAt: z.number().int().nonnegative(),
@@ -31,6 +41,7 @@ export const sessionMcpRpc = defineRpc({
     agentId: z.string().min(1).max(256).optional(),
     provider: z.string().min(1).max(128).optional(),
     cwd: z.string().min(1).max(4096).optional(),
+    disabled: z.array(switchboardEntryId).optional(),
   }),
   output: z.object({
     record: sessionMcpRecord.nullable(),

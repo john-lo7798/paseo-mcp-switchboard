@@ -1,6 +1,6 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 export type Theme = PluginSurfaceProps["theme"];
@@ -241,6 +241,141 @@ export function Field({ theme, label, hint, placeholder, value, onChangeText, mu
         }}
         value={value}
       />
+    </View>
+  );
+}
+
+export function EntryToggle({
+  theme,
+  checked,
+  disabled,
+  compact,
+  switchId,
+  accessibilityLabel,
+  onToggle,
+}: {
+  theme: Theme;
+  checked: boolean;
+  disabled: boolean;
+  compact: boolean;
+  switchId: string;
+  accessibilityLabel: string;
+  onToggle: () => void;
+}) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      testID={switchId}
+      accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ checked, disabled }}
+      disabled={disabled}
+      hitSlop={compact ? 8 : 6}
+      onPress={onToggle}
+      style={({ pressed }) => ({
+        width: 38,
+        height: 22,
+        borderRadius: 11,
+        padding: 2,
+        backgroundColor: checked ? colors.accent : colors.surface2,
+        borderWidth: 1,
+        borderColor: checked ? colors.accent : colors.border,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: checked ? "flex-end" : "flex-start",
+        flexShrink: 0,
+        opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
+      })}
+    >
+      <View
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 8,
+          backgroundColor: colors.accentForeground,
+        }}
+      />
+    </Pressable>
+  );
+}
+
+export function SearchInput({
+  theme,
+  compact,
+  testID,
+  value,
+  placeholder,
+  accessibilityLabel,
+  clearLabel,
+  disabled = false,
+  onChangeText,
+}: {
+  theme: Theme;
+  compact: boolean;
+  testID: string;
+  value: string;
+  placeholder: string;
+  accessibilityLabel: string;
+  clearLabel: string;
+  disabled?: boolean;
+  onChangeText: (value: string) => void;
+}) {
+  const { colors } = theme;
+  const [focused, setFocused] = useState(false);
+  return (
+    <View
+      testID={`${testID}-container`}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        backgroundColor: colors.surface1,
+        borderColor: focused && !disabled ? colors.accent : colors.border,
+        borderWidth: 1,
+        borderRadius: 7,
+        minHeight: compact ? 36 : 32,
+        paddingHorizontal: 8,
+      }}
+    >
+      <Icon name="Search" size={13} color={colors.foregroundMuted} />
+      <TextInput
+        testID={testID}
+        accessibilityLabel={accessibilityLabel}
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!disabled}
+        placeholder={placeholder}
+        placeholderTextColor={colors.foregroundMuted}
+        spellCheck={false}
+        value={value}
+        onChangeText={onChangeText}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          color: colors.foreground,
+          fontSize: 12.5,
+          paddingVertical: 4,
+          outlineWidth: 0,
+          outlineColor: "transparent",
+        }}
+      />
+      {value.length > 0 && !disabled ? (
+        <Pressable
+          testID={`${testID}-clear`}
+          accessibilityRole="button"
+          accessibilityLabel={clearLabel}
+          hitSlop={6}
+          onPress={() => onChangeText("")}
+          style={({ pressed }) => ({
+            padding: 2,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Icon name="X" size={13} color={colors.foregroundMuted} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }

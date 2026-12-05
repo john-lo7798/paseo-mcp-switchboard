@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { Server } from "node:net";
 import { test, type TestContext } from "node:test";
 import type { RpcInput } from "@getpaseo/plugin";
-import { sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
+import { composioKeyRpc } from "../shared/composio-contracts.ts";
+import { COMPOSIO_SERVER_ID, parseSessionDisabled, SESSION_DISABLED_KEY, sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
 import { isOAuthEntry, switchboardSettings, type SwitchboardValues } from "../shared/switchboard.ts";
+import { composioFixture } from "./fixtures/composio.ts";
 import { baseRequest, entries, staticEntry } from "./fixtures/oauth-runtime.ts";
 import { oauthHome } from "./fixtures/oauth.ts";
-import { startPlugin } from "./fixtures/plugin.ts";
+import { startPlugin, type AgentRead } from "./fixtures/plugin.ts";
 import { SessionMcpRecords } from "./session-mcp.ts";
 import { createCredentialStore } from "./store.ts";
 
@@ -15,15 +17,16 @@ const request = { ...baseRequest, provider };
 const input = { agentId: request.agentId, provider };
 const oauthUrl = "https://oauth.example.test/mcp";
 const defaultValues = { providers: [provider], servers: [staticEntry] };
+const otherStatic = { ...staticEntry, id: "other", name: "other" };
 
-async function fixture(t: TestContext, initial: unknown = defaultValues) {
+async function fixture(t: TestContext, initial: unknown = defaultValues, readAgent?: AgentRead) {
   const { home } = await oauthHome(t);
   let values = switchboardSettings.schema.parse(initial);
-  const app = startPlugin(home, async () => ({ status: "ready", revision: "saved", values }));
+  const app = startPlugin(home, async () => ({ status: "ready", revision: "saved", values }), readAgent);
   t.after(app.cleanup);
   return {
     ...app,
-    setValues(next: SwitchboardValues) { values = switchboardSettings.schema.parse(next); },
+    setValues(next: Partial<SwitchboardValues>) { values = switchboardSettings.schema.parse(next); },
     session: (query: RpcInput<typeof sessionMcpRpc> = input) => app.rpc(sessionMcpRpc, query),
     open: (overrides: Partial<typeof request> = {}) => app.hook({ request: { ...request, ...overrides } }),
   };
@@ -58,6 +61,48 @@ test("history and bot opens do not create or replace injection records", async (
   }
 });
 
+test("reports a Bot session before and after reopening, including when a previous injection record exists", async (t) => {
+  const botId = "bot-agent";
+  const labels: Record<string, string> = { "paseo-bots.bot": "", "other-plugin": "fixture-private-label" };
+  const botAgents = new Set([botId]);
+  const app = await fixture(t, {
+    ...defaultValues, servers: [staticEntry, otherStatic, { ...staticEntry, id: "third", name: "third" }],
+  }, async (agentId) => ({ provider, labels: botAgents.has(agentId) ? labels : {} }));
+
+  const draft = await app.session({ provider });
+  assert.equal(draft.preview?.entries.filter(({ status }) => status === "injected").length, 3);
+  const assertBot = async (query: RpcInput<typeof sessionMcpRpc>) => {
+    const result = await app.session(query);
+    assert.deepEqual(result.preview, { provider, entries: [], reason: "botSession" });
+    assert.equal(result.record, null);
+    assert.equal(result.changedSinceOpen, false);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-private-label/);
+  };
+  await assertBot({ agentId: botId, provider });
+  assert.equal(await app.open({ agentId: botId, reason: "refresh", labels }), undefined);
+  await assertBot({ agentId: botId });
+
+  await app.open({ reason: "create" });
+  assert.equal((await app.session()).record?.entries.filter(({ status }) => status === "injected").length, 3);
+  botAgents.add(request.agentId);
+  assert.equal(await app.open({ reason: "refresh", labels }), undefined);
+  await assertBot(input);
+});
+
+test("does not estimate injections for an agent whose labels could not be read", async (t) => {
+  const app = await fixture(t, defaultValues, async (agentId) => {
+    if (agentId === "failed-agent") throw new Error("fixture-private-lookup-error");
+    return null;
+  });
+  for (const agentId of ["missing-agent", "failed-agent"]) {
+    const result = await app.session({ agentId, provider });
+    assert.equal(result.record, null);
+    assert.equal(result.preview, null);
+    assert.equal(result.changedSinceOpen, false);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-private-lookup-error/);
+  }
+});
+
 test("records a disabled provider and all its configured entries", async (t) => {
   const app = await fixture(t, { ...defaultValues, providers: [], composio: { enabled: true, name: "tools" } });
   assert.equal(await app.open(), undefined);
@@ -67,7 +112,7 @@ test("records a disabled provider and all its configured entries", async (t) => 
   assert.ok(record.openedAt > 0);
   assert.deepEqual(preview, { provider, reason: "providerDisabled", entries: [
     { id: "static", name: "static", kind: "static", status: "skipped", reason: "providerDisabled" },
-    { id: "composio", name: "tools", kind: "composio", status: "skipped", reason: "providerDisabled" },
+    { id: COMPOSIO_SERVER_ID, name: "tools", kind: "composio", status: "skipped", reason: "providerDisabled" },
   ] });
   assert.equal(record.reason, "providerDisabled");
   assert.deepEqual(record.entries, preview?.entries);
@@ -89,7 +134,7 @@ test("previews disabled and signed-out entries without starting a gateway or mak
     { id: "static", name: "static", kind: "static", status: "injected" },
     { id: "managed", name: "managed", kind: "oauth", status: "skipped", reason: "oauthUnavailable" },
     { id: "off", name: "off", kind: "static", status: "skipped", reason: "entryDisabled" },
-    { id: "composio", name: "tools", kind: "composio", status: "skipped", reason: "composioUnavailable" },
+    { id: COMPOSIO_SERVER_ID, name: "tools", kind: "composio", status: "skipped", reason: "composioUnavailable" },
   ]);
   assert.equal(listen.mock.callCount(), 0);
   assert.equal(fetch.mock.callCount(), 0);
@@ -110,6 +155,122 @@ test("records an unavailable gateway for managed entries and still injects stati
   assert.deepEqual(record?.entries.map(({ reason }) => reason), [undefined, "gatewayUnavailable", "gatewayUnavailable"]);
   assert.deepEqual(preview?.entries.map(({ reason }) => reason), [undefined, "oauthUnavailable", "composioUnavailable"]);
   assert.doesNotMatch(JSON.stringify(log.mock.calls.map(({ arguments: args }) => args)), /private gateway error/);
+});
+
+test("filters session-disabled entries before starting the gateway", async (t) => {
+  const app = await fixture(t, {
+    ...defaultValues, servers: [...entries(oauthUrl), otherStatic], composio: { enabled: true, name: "tools" },
+  });
+  const listen = t.mock.method(Server.prototype, "listen", () => { throw new Error("Unexpected gateway"); });
+  const metadata = { [SESSION_DISABLED_KEY]: ["static", "managed", COMPOSIO_SERVER_ID], otherPlugin: "kept" };
+  const reply = await app.open({ metadata });
+  assert.deepEqual(reply?.mcpServers, { other: otherStatic.config });
+  assert.equal(Object.hasOwn(reply!, "metadata"), false);
+  assert.deepEqual(metadata, { mcpSwitchboardDisabled: ["static", "managed", COMPOSIO_SERVER_ID], otherPlugin: "kept" });
+  assert.equal(listen.mock.callCount(), 0);
+  assert.deepEqual((await app.session()).record?.entries.map(({ status, reason }) => [status, reason]), [
+    ["skipped", "sessionDisabled"], ["skipped", "sessionDisabled"], ["injected", undefined], ["skipped", "sessionDisabled"],
+  ]);
+});
+
+test("toggles a legacy composio server and managed Composio independently", async (t) => {
+  const service = composioFixture(t);
+  const legacy = { ...staticEntry, id: "composio", name: "legacy" };
+  const app = await fixture(t, { ...defaultValues, servers: [legacy], composio: { enabled: true, name: "tools" } });
+  await app.rpc(composioKeyRpc, { apiKey: service.secrets.project });
+
+  for (const [id, injectedName] of [[legacy.id, "tools"], [COMPOSIO_SERVER_ID, legacy.name]]) {
+    const disabled = [id];
+    const opened = await app.open({ metadata: { [SESSION_DISABLED_KEY]: disabled } });
+    assert.deepEqual(Object.keys(opened?.mcpServers ?? {}), [injectedName]);
+
+    const draft = await app.session(sessionMcpRpc.input.parse({ provider, disabled }));
+    const active = await app.session();
+    const shown = draft.preview?.entries ?? [];
+    assert.deepEqual(shown.map(({ id, name }) => [id, name]), [
+      [legacy.id, legacy.name], [COMPOSIO_SERVER_ID, "tools"],
+    ]);
+    assert.deepEqual(shown.filter(({ status }) => status === "injected").map(({ name }) => name), [injectedName]);
+    assert.deepEqual(shown.filter(({ status }) => status === "skipped").map(({ id, reason }) => [id, reason]), [[id, "sessionDisabled"]]);
+    assert.deepEqual(active.record?.entries, shown);
+    assert.equal(active.changedSinceOpen, false);
+    assert.equal(JSON.stringify([draft, active]).includes(service.secrets.project), false);
+  }
+});
+
+test("keeps a session-disabled OAuth entry and static entry off when gateway startup for Composio times out", { timeout: 5_000 }, async (t) => {
+  const app = await fixture(t, {
+    ...defaultValues, servers: [...entries(oauthUrl), otherStatic], composio: { enabled: true, name: "tools" },
+  });
+  const listen = t.mock.method(Server.prototype, "listen", function (this: Server) { return this; });
+  const reply = await app.open({ metadata: { [SESSION_DISABLED_KEY]: ["static", "managed"] } });
+  assert.deepEqual(reply?.mcpServers, { other: otherStatic.config });
+  assert.equal(listen.mock.callCount(), 1);
+  assert.deepEqual((await app.session()).record?.entries.map(({ reason }) => reason), [
+    "sessionDisabled", "sessionDisabled", undefined, "gatewayUnavailable",
+  ]);
+});
+
+test("keeps a session-disabled Composio entry and static entry off when the OAuth gateway fails", async (t) => {
+  const app = await fixture(t, {
+    ...defaultValues, servers: [...entries(oauthUrl), otherStatic], composio: { enabled: true, name: "tools" },
+  });
+  t.mock.method(Server.prototype, "listen", () => { throw new Error("private gateway error"); });
+  const log = t.mock.method(console, "error", () => {});
+  const reply = await app.open({ metadata: { [SESSION_DISABLED_KEY]: ["static", COMPOSIO_SERVER_ID] } });
+  assert.deepEqual(reply?.mcpServers, { other: otherStatic.config });
+  const session = await app.session();
+  assert.deepEqual(session.record?.entries.map(({ reason }) => reason), [
+    "sessionDisabled", "gatewayUnavailable", undefined, "sessionDisabled",
+  ]);
+  assert.doesNotMatch(JSON.stringify([session, log.mock.calls.map(({ arguments: args }) => args)]), /private gateway error/);
+});
+
+test("ignores malformed metadata and keeps valid disabled ids even in long lists", async (t) => {
+  const app = await fixture(t, { ...defaultValues, servers: [staticEntry, otherStatic] });
+  for (const value of ["static", { 0: "static", length: 1 }]) {
+    assert.deepEqual((await app.open({ metadata: { [SESSION_DISABLED_KEY]: value } }))?.mcpServers, {
+      static: staticEntry.config, other: otherStatic.config,
+    });
+  }
+  const reply = await app.open({ metadata: { [SESSION_DISABLED_KEY]: [null, 1, {}, "invalid/id", "static", "static"] } });
+  assert.deepEqual(reply?.mcpServers, { other: otherStatic.config });
+  assert.deepEqual((await app.session()).record?.entries.map(({ reason }) => reason), ["sessionDisabled", undefined]);
+
+  const disabled = [...Array.from({ length: 257 }, (_, index) => `removed-${index}`), staticEntry.id];
+  const opened = await app.open({ metadata: { [SESSION_DISABLED_KEY]: disabled } });
+  assert.deepEqual(opened?.mcpServers, { other: otherStatic.config });
+  const draft = await app.session(sessionMcpRpc.input.parse({ provider, disabled }));
+  const active = await app.session();
+  assert.deepEqual(draft.preview?.entries.map(({ reason }) => reason), ["sessionDisabled", undefined]);
+  assert.deepEqual(active.record?.entries, draft.preview?.entries);
+  assert.equal(active.changedSinceOpen, false);
+});
+
+test("uses query-disabled ids without a record and keeps recorded ids for change detection", async (t) => {
+  const app = await fixture(t, {
+    ...defaultValues, servers: [...entries(oauthUrl), otherStatic], composio: { enabled: true, name: "tools" },
+  });
+  const disabled = ["static", "managed", COMPOSIO_SERVER_ID, "removed"];
+  for (const query of [{ provider, disabled }, { ...input, disabled }]) {
+    const draft = await app.session(query);
+    assert.equal(draft.record, null);
+    assert.deepEqual(draft.preview?.entries.map(({ reason }) => reason), [
+      "sessionDisabled", "sessionDisabled", undefined, "sessionDisabled",
+    ]);
+    assert.equal(draft.changedSinceOpen, false);
+  }
+  await app.open({ metadata: { [SESSION_DISABLED_KEY]: disabled } });
+  for (const query of [input, { ...input, disabled: ["other"] }]) {
+    const active = await app.session(query);
+    assert.deepEqual(active.record?.entries, active.preview?.entries);
+    assert.equal(active.changedSinceOpen, false);
+  }
+  const added = { ...staticEntry, id: "removed", name: "added" };
+  app.setValues({ ...defaultValues, servers: [...defaultValues.servers, otherStatic, added] });
+  assert.equal((await app.session()).changedSinceOpen, false);
+  app.setValues({ ...defaultValues, servers: [...defaultValues.servers, { ...otherStatic, enabled: false }, added] });
+  assert.equal((await app.session()).changedSinceOpen, true);
 });
 
 test("keeps injection working and does not log if recording throws", async (t) => {
@@ -230,13 +391,19 @@ test("returns only display fields for linked credentials, expired tokens and sta
   const log = t.mock.method(console, "error", () => {});
   const hooked = await app.hook({ request });
   assert.deepEqual(Object.keys(hooked?.mcpServers ?? {}), ["static", "remote", "managed", "tools"]);
+  const disabledRequest = { ...request, agentId: "disabled-agent", metadata: { [SESSION_DISABLED_KEY]: ["static", "managed", COMPOSIO_SERVER_ID] } };
+  assert.deepEqual((await app.hook({ request: disabledRequest }))?.mcpServers, { remote });
+  const disabledResult = await app.rpcRaw(sessionMcpRpc.name, { ...input, agentId: disabledRequest.agentId });
+  assert.deepEqual(sessionMcpRpc.output.parse(disabledResult).record?.entries.map(({ reason }) => reason), [
+    "sessionDisabled", undefined, "sessionDisabled", "oauthUnavailable", "sessionDisabled",
+  ]);
   const raw = await app.rpcRaw(sessionMcpRpc.name, input);
   const response = sessionMcpRpc.output.parse(raw);
   assert.deepEqual(response, raw);
   assert.deepEqual(response.record?.entries, response.preview?.entries);
   assert.deepEqual(response.preview?.entries.map(({ reason }) => reason), [undefined, undefined, undefined, "oauthUnavailable", undefined]);
   assert.equal(response.changedSinceOpen, false);
-  const output = JSON.stringify([raw, log.mock.calls.map(({ arguments: args }) => args)]);
+  const output = JSON.stringify([raw, disabledResult, log.mock.calls.map(({ arguments: args }) => args)]);
   for (const secret of Object.values(secrets)) assert.equal(output.includes(secret), false);
   for (const config of Object.values(hooked?.mcpServers ?? {})) {
     if (config.type === "http") {
@@ -269,4 +436,21 @@ test("bounds each optional session MCP query field", () => {
     assert.equal(sessionMcpRpc.input.safeParse({ [key]: "x".repeat(max + 1) }).success, false);
     assert.equal(sessionMcpRpc.input.safeParse({ [key]: "" }).success, false);
   }
+});
+
+test("the session MCP RPC validates disabled ids without capping the list length", () => {
+  const disabled = ["valid_Id-123", "composio", COMPOSIO_SERVER_ID, "a".repeat(1025),
+    ...Array.from({ length: 257 }, (_, index) => `entry-${index}`)];
+  assert.deepEqual(sessionMcpRpc.input.parse({ disabled }), { disabled });
+  for (const invalid of ["static", [1], [""], ["invalid/id"], [":other"]]) {
+    assert.equal(sessionMcpRpc.input.safeParse({ disabled: invalid }).success, false);
+  }
+});
+
+test("the shared session metadata parser keeps unique valid ids in order", () => {
+  const legacyId = "a".repeat(1025);
+  const ids = Array.from({ length: 257 }, (_, index) => `entry-${index}`);
+  const disabled = [...ids, "static", 1, "static", "invalid/id", ":other", "composio", COMPOSIO_SERVER_ID, legacyId, COMPOSIO_SERVER_ID];
+  assert.deepEqual(parseSessionDisabled(disabled), [...ids, "static", "composio", COMPOSIO_SERVER_ID, legacyId]);
+  assert.deepEqual(parseSessionDisabled("static"), []);
 });

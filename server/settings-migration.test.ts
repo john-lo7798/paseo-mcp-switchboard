@@ -19,7 +19,7 @@ test("v1 migration copies names to IDs without mutating the original settings an
   const original = structuredClone(values);
   const migrated = await migrate(values, version);
   assert.deepEqual(schema.parse(migrated), {
-    ...original, servers: original.servers.map((entry: { name: string }) => ({ ...entry, id: entry.name })),
+    ...original, servers: original.servers.map((entry: { name: string }) => ({ ...entry, id: entry.name })), profiles: [],
   });
   assert.deepEqual(await migrate(migrated, version), migrated);
   assert.deepEqual(await migrate(migrated, 2), migrated);

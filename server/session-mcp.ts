@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { PluginSettings } from "@getpaseo/plugin/server";
-import type { SessionMcpEntry, SessionMcpPreview, SessionMcpRecord, SessionMcpSkipReason } from "../shared/session-mcp-contracts.ts";
+import type { PluginHandlerContext, PluginSettings } from "@getpaseo/plugin/server";
+import { COMPOSIO_SERVER_ID, type SessionMcpEntry, type SessionMcpPreview, type SessionMcpRecord, type SessionMcpSkipReason } from "../shared/session-mcp-contracts.ts";
 import { isOAuthEntry, isRecord, type OAuthEntry, type SwitchboardValues, type switchboardSettings } from "../shared/switchboard.ts";
 import { within } from "./oauth-runtime.ts";
 
@@ -11,11 +11,13 @@ type SessionMcpSnapshot<T extends SessionMcpPreview = SessionMcpPreview> = {
   fingerprints: ReadonlyMap<string, string>;
 };
 
+type OpenedSessionMcp = SessionMcpSnapshot<SessionMcpRecord> & { disabled: ReadonlySet<string> };
+
 export class SessionMcpRecords {
-  private records = new Map<string, SessionMcpSnapshot<SessionMcpRecord>>();
+  private records = new Map<string, OpenedSessionMcp>();
   private stopped = false;
 
-  save(agentId: string, record: SessionMcpSnapshot<SessionMcpRecord>) {
+  save(agentId: string, record: OpenedSessionMcp) {
     if (this.stopped) return;
     this.records.delete(agentId);
     this.records.set(agentId, record);
@@ -41,13 +43,22 @@ export async function readSessionSettings(settings: PluginSettings<typeof switch
   }
 }
 
+export async function readSessionAgent(paseo: PluginHandlerContext["paseo"], agentId: string) {
+  try {
+    const snapshot = await within(paseo.agents.ref(agentId).refresh(), 3_000);
+    return snapshot?.agent;
+  } catch {
+    return undefined;
+  }
+}
+
 type ManagedSkipReasons = {
   oauth: (entry: OAuthEntry) => SessionMcpSkipReason | undefined;
   composio: (name: string) => SessionMcpSkipReason | undefined;
 };
 
 export function describeSessionMcp(
-  provider: string, values: SwitchboardValues | undefined, managed: ManagedSkipReasons,
+  provider: string, values: SwitchboardValues | undefined, disabled: ReadonlySet<string>, managed: ManagedSkipReasons,
 ): SessionMcpSnapshot {
   const fingerprints = new Map<string, string>();
   if (!values) return { display: { provider, entries: [], reason: "settingsUnavailable" }, fingerprints };
@@ -60,18 +71,22 @@ export function describeSessionMcp(
   }
 
   const providerDisabled = !values.providers.includes(provider);
-  const disabledReason = (enabled: boolean) => providerDisabled ? "providerDisabled" : !enabled ? "entryDisabled" : undefined;
+  function disabledReason(id: string, enabled: boolean): SessionMcpSkipReason | undefined {
+    if (disabled.has(id)) return "sessionDisabled";
+    if (providerDisabled) return "providerDisabled";
+    if (!enabled) return "entryDisabled";
+  }
   const entries = values.servers.map((entry) => {
-    const disabled = disabledReason(entry.enabled);
+    const reason = disabledReason(entry.id, entry.enabled);
     // The gateway reads OAuth URLs and headers for each request. Only alwaysLoad is passed at launch.
     return isOAuthEntry(entry)
-      ? describeEntry(entry.id, entry.name, "oauth", disabled ?? managed.oauth(entry), { alwaysLoad: entry.config.alwaysLoad })
-      : describeEntry(entry.id, entry.name, "static", disabled, entry.config);
+      ? describeEntry(entry.id, entry.name, "oauth", reason ?? managed.oauth(entry), { alwaysLoad: entry.config.alwaysLoad })
+      : describeEntry(entry.id, entry.name, "static", reason, entry.config);
   });
   const composio = values.composio;
   if (composio) {
-    entries.push(describeEntry("composio", composio.name, "composio",
-      disabledReason(composio.enabled) ?? managed.composio(composio.name)));
+    entries.push(describeEntry(COMPOSIO_SERVER_ID, composio.name, "composio",
+      disabledReason(COMPOSIO_SERVER_ID, composio.enabled) ?? managed.composio(composio.name)));
   }
   return {
     display: providerDisabled ? { provider, entries, reason: "providerDisabled" } : { provider, entries },
