@@ -1,7 +1,7 @@
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useRef, useState } from "react";
-import { Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { Profile, SwitchboardValues } from "../shared/switchboard.ts";
 import { ActionButton, Callout, ConfirmModal, EntryToggle, Field, SearchInput, type Theme } from "./controls";
 import { messages } from "./messages";
@@ -238,7 +238,7 @@ function ProfileSwitchesModal({
       open
       onOpenChange={(next) => { if (!next) onClose(); }}
     >
-      <Modal.Content scrollable={false} contentContainerStyle={contentContainerStyle}>
+      <Modal.Content scrollable={Platform.OS === "web" && !compact} contentContainerStyle={contentContainerStyle}>
         {switchItems.length > 0 ? (
           <>
             {topContent}

@@ -1,7 +1,7 @@
 import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import { Platform, Text, useWindowDimensions, View } from "react-native";
 import { prepareTestRpc, testSubscription, type ProbeInput, type ProbeResult, type ProbeTarget } from "../shared/connection-contracts.ts";
 import type { McpServerConfig, ServerEntry } from "../shared/switchboard.ts";
 import { ActionButton, type Theme } from "./controls";
@@ -46,7 +46,7 @@ function Consent({ intent, hostLabel, theme, compact, onConfirm, onCancel }: {
   );
   return (
     <Modal title={t("probeConsentTitle")} open onOpenChange={(open) => { if (!open) onCancel(); }}>
-      <Modal.Content scrollable={false} style={{ flexShrink: 1, minHeight: 0 }}>
+      <Modal.Content scrollable={Platform.OS === "web" && !compact} style={{ flexShrink: 1, minHeight: 0 }}>
         <ScrollView
           style={{ maxHeight: scrollMaxHeight, flexShrink: 1, flexGrow: 0, minHeight: 0 }}
           contentContainerStyle={{ gap: 10, paddingBottom: 4 }}

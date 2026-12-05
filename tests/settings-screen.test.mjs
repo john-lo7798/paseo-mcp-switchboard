@@ -1249,3 +1249,43 @@ test("regression: compact create profile sheet disables autoFocus and tightens m
   assert.equal(wide.find("TextInput", { testID: "profile-create-name-input" })?.props.autoFocus, true);
   assert.equal(wide.find("ModalContent", {})?.props.contentContainerStyle, undefined);
 });
+
+test("regression: desktop web modals enable scrollable to size to content while compact and native sheets keep scrollable=false", async (t) => {
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const profiles = [{ id: "prf-1", name: "Coding", disabled: ["srv-1"] }];
+
+  for (const [compact, platform, expectedScrollable] of [
+    [false, "web", true],
+    [true, "web", false],
+    [false, "ios", false],
+    [false, "android", false],
+  ]) {
+    const screen = mountScreen(t, { compact, platform });
+    await screen.render(screen.ready("rev-1", { servers, profiles }));
+
+    // Manage providers modal
+    await screen.press("manageProviders");
+    assert.equal(screen.find("ModalContent", {})?.props.scrollable, expectedScrollable);
+    await screen.press("close");
+
+    // Probe consent modal
+    await act(async () => screen.findAll("Pressable", { accessibilityLabel: "probeNamed" })[0].props.onPress());
+    assert.equal(screen.find("ModalContent", {})?.props.scrollable, expectedScrollable);
+    await screen.press("cancel");
+
+    // Create profile modal
+    await screen.press("createProfile");
+    assert.equal(screen.find("ModalContent", {})?.props.scrollable, expectedScrollable);
+    await screen.press("cancel");
+
+    // Edit profile switches modal
+    await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
+    assert.equal(screen.find("ModalContent", {})?.props.scrollable, expectedScrollable);
+    await screen.press("cancel");
+
+    await screen.unmount();
+  }
+});

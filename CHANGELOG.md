@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.1] - 2026-12-05
+
+### Fixed
+
+- Desktop dialogs for **Manage providers**, **New profile** / **Edit switches**, and the stdio connection test confirmation now size to their content instead of stretching to a fixed height with empty space below the buttons.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
