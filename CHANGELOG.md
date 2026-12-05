@@ -4,6 +4,24 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-12-05
+
+### Added
+
+- Under **Auto-apply profiles** in settings, bind a profile to a Paseo agent config or set a default for any enabled provider, including custom providers.
+- For sessions started in the Paseo app or through Paseo MCP, manual changes in the draft MCP card take priority, followed by the agent config binding, the provider default, and finally turning on all enabled servers.
+- The draft MCP card shows a note when a profile may be applied automatically, and the running-session card shows **Auto-applied "X" · from …** with the source when one was applied.
+- Agent configs without a system prompt cannot be bound.
+- If one config's prompt starts with another's under the same provider, Switchboard blocks binding the config with the longer prompt (or both configs if the prompts are identical) and falls back to the provider default if set.
+- Existing bindings for configs that can no longer be matched remain visible and can be removed.
+- Switchboard reads Paseo's agent configs to list binding choices in settings and reads them during session creation only when an agent config binding exists and the session has a system prompt.
+- Switchboard uses only config IDs, names, providers, and system prompts from those configs, comparing prompts in memory and keeping them out of plugin storage, logs, the client, and external services.
+
+### Changed
+
+- The settings format version is unchanged, and upgrading requires no manual restart of running agents.
+- If you reinstall 0.8.x in place and **save settings once in 0.8.x, both kinds of auto-apply bindings are cleared**, and your saved profiles are retained.
+
 ## [0.8.2] - 2026-12-05
 
 ### Changed

@@ -101,6 +101,7 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
   }, [agentId]);
 
   const sessionDisabled = isRunningSession ? metadataDisabled : (pendingDisabled ?? metadataDisabled);
+  const hasManualDisabled = !isRunningSession && (pendingDisabled !== null || rawMetadataDisabled !== undefined);
   const sessionDisabledKey = sessionDisabled.join(",");
 
   const readRef = useRef(readSessionMcp);
@@ -213,6 +214,7 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
     provider,
     isRunningSession,
     sessionDisabled,
+    hasManualDisabled,
     metadataLocked,
     setSessionDisabled,
     clearMetadataLocked,

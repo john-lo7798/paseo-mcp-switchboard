@@ -8,6 +8,7 @@ import { messages } from "./messages";
 import {
   buildProfileDisabledForSettingsEdit,
   countMissingServers,
+  countProfileBindings,
   createProfileId,
   describeProfileTargets,
   filterServersByQuery,
@@ -937,22 +938,31 @@ export function ProfilesSection({
             </View>
           </Modal.Content>
         </Modal>
-      ) : dialog?.kind === "delete" ? (
-        <ConfirmModal
-          theme={theme}
-          title={t("removeNamed", { name: dialog.profile.name })}
-          open
-          body={t("profileDeleteConfirmBody", { name: dialog.profile.name })}
-          bodyTone="none"
-          error={dialog.error ? t(dialog.error) : undefined}
-          confirmLabel={t(busy ? "saving" : "remove")}
-          confirmDisabled={dialog.error === "profileDeleteConflict"}
-          cancelLabel={t("cancel")}
-          busy={busy}
-          onCancel={() => setDialog(null)}
-          onConfirm={submitDelete}
-        />
-      ) : null}
+      ) : dialog?.kind === "delete" ? (() => {
+        const bindingCount = countProfileBindings(dialog.profile.id, values);
+        const deleteBody = bindingCount > 0
+          ? `${t("profileDeleteConfirmBody", { name: dialog.profile.name })} ${t(
+              bindingCount === 1 ? "profileDeleteBindingsHintOne" : "profileDeleteBindingsHintMany",
+              { count: bindingCount },
+            )}`
+          : t("profileDeleteConfirmBody", { name: dialog.profile.name });
+        return (
+          <ConfirmModal
+            theme={theme}
+            title={t("removeNamed", { name: dialog.profile.name })}
+            open
+            body={deleteBody}
+            bodyTone="none"
+            error={dialog.error ? t(dialog.error) : undefined}
+            confirmLabel={t(busy ? "saving" : "remove")}
+            confirmDisabled={dialog.error === "profileDeleteConflict"}
+            cancelLabel={t("cancel")}
+            busy={busy}
+            onCancel={() => setDialog(null)}
+            onConfirm={submitDelete}
+          />
+        );
+      })() : null}
     </SettingsSection>
   );
 }

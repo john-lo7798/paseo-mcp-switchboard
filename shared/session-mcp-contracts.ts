@@ -5,6 +5,7 @@ import { switchboardEntryId } from "./switchboard.ts";
 export { COMPOSIO_SERVER_ID } from "./switchboard.ts";
 
 export const SESSION_DISABLED_KEY = "mcpSwitchboardDisabled";
+export const SESSION_TAG_KEY = "mcpSwitchboardTag";
 
 export function parseSessionDisabled(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -26,9 +27,14 @@ const sessionMcpPreview = z.object({
   entries: z.array(sessionMcpEntry),
   reason: z.enum(["providerDisabled", "settingsUnavailable", "botSession"]).optional(),
 });
+const sessionProfileSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("agentConfig"), agentConfigName: z.string(), profileName: z.string() }),
+  z.object({ kind: z.literal("providerDefault"), profileName: z.string() }),
+]);
 const sessionMcpRecord = sessionMcpPreview.extend({
   openedAt: z.number().int().nonnegative(),
   openReason: z.enum(["create", "resume", "refresh", "import"]),
+  profileSource: sessionProfileSource.optional(),
 });
 const sessionNativeMcp = z.object({
   entries: z.array(z.object({ name: z.string(), sources: z.array(z.string()), conflict: z.boolean() })),
@@ -56,3 +62,4 @@ export type SessionMcpEntry = z.infer<typeof sessionMcpEntry>;
 export type SessionMcpPreview = z.infer<typeof sessionMcpPreview>;
 export type SessionMcpRecord = z.infer<typeof sessionMcpRecord>;
 export type SessionNativeMcp = z.infer<typeof sessionNativeMcp>;
+export type SessionProfileSource = z.infer<typeof sessionProfileSource>;

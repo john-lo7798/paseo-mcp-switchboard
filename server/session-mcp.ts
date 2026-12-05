@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PluginHandlerContext, PluginSettings } from "@getpaseo/plugin/server";
-import { COMPOSIO_SERVER_ID, type SessionMcpEntry, type SessionMcpPreview, type SessionMcpRecord, type SessionMcpSkipReason } from "../shared/session-mcp-contracts.ts";
+import { COMPOSIO_SERVER_ID, type SessionMcpEntry, type SessionMcpPreview, type SessionMcpRecord, type SessionMcpSkipReason, type SessionProfileSource } from "../shared/session-mcp-contracts.ts";
 import { isOAuthEntry, isRecord, type OAuthEntry, type SwitchboardValues, type switchboardSettings } from "../shared/switchboard.ts";
 import { within } from "./oauth-runtime.ts";
 
@@ -15,7 +15,22 @@ type OpenedSessionMcp = SessionMcpSnapshot<SessionMcpRecord> & { disabled: Reado
 
 export class SessionMcpRecords {
   private records = new Map<string, OpenedSessionMcp>();
+  private pendingSources = new Map<string, SessionProfileSource>();
   private stopped = false;
+
+  // The SDK exposes agentId only at open. The existing composer tag links a creation to its first open.
+  rememberProfileSource(tag: string, source: SessionProfileSource) {
+    if (this.stopped) return;
+    this.pendingSources.set(tag, source);
+    if (this.pendingSources.size > RECORD_LIMIT) this.pendingSources.delete(this.pendingSources.keys().next().value!);
+  }
+
+  takeProfileSource(tag: unknown) {
+    if (typeof tag !== "string") return undefined;
+    const source = this.pendingSources.get(tag);
+    this.pendingSources.delete(tag);
+    return source;
+  }
 
   save(agentId: string, record: OpenedSessionMcp) {
     if (this.stopped) return;
@@ -31,6 +46,7 @@ export class SessionMcpRecords {
   stop() {
     this.stopped = true;
     this.records.clear();
+    this.pendingSources.clear();
   }
 }
 

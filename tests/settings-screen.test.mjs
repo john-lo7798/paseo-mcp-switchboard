@@ -41,6 +41,8 @@ test("failed background settings reads retain open editor input and save against
       servers: [{ id, name: "typed-name", enabled: true, config: { type: "stdio", command: "npx" } }],
       providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"],
       profiles: [],
+      agentConfigBindings: {},
+      providerProfileDefaults: {},
     },
     "newer",
   ]);
@@ -60,7 +62,7 @@ test("saving succeeds immediately and names the native config sources the RPC co
   await screen.toggleClaudeOff();
   assert.equal(screen.save.mock.callCount(), 1);
   assert.deepEqual(screen.save.mock.calls[0]?.arguments, [
-    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [] },
+    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {} },
     "initial",
   ]);
   await screen.waitForText("nativeSourcesUnreadable ~/.claude.json");
@@ -347,7 +349,7 @@ test("deleting a server via the overflow menu requires confirmation before savin
   await screen.press("remove");
   assert.equal(screen.save.mock.callCount(), 1);
   assert.deepEqual(screen.save.mock.calls[0].arguments, [
-    { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"], profiles: [] },
+    { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {} },
     "rev-1",
   ]);
   assert.equal(Boolean(screen.text("removeConfirmBody")), false);
@@ -584,7 +586,7 @@ test("provider summary lists active providers and opens a scrollable modal that 
   assert.equal(screen.save.mock.callCount(), 1);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
   assert.deepEqual(screen.save.mock.calls[0].arguments, [
-    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [] },
+    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {} },
     "rev-1",
   ]);
   await screen.press("close");

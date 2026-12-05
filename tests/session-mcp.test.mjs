@@ -999,7 +999,16 @@ test("restarting the same session refetches once without polling on idle/running
   await view.waitFor(() => state.rpcCalls.length === 3);
 });
 
-function makeReadySettings(t, { servers = [], providers = ["claude", "codex"], composio, profiles = [], revision = "rev-1", saveImpl } = {}) {
+function makeReadySettings(t, {
+  servers = [],
+  providers = ["claude", "codex"],
+  composio,
+  profiles = [],
+  agentConfigBindings = {},
+  providerProfileDefaults = {},
+  revision = "rev-1",
+  saveImpl,
+} = {}) {
   const save = t.mock.fn(saveImpl ?? (async () => true));
   const reload = t.mock.fn(async () => {});
   return {
@@ -1010,6 +1019,8 @@ function makeReadySettings(t, { servers = [], providers = ["claude", "codex"], c
       providers,
       ...(composio ? { composio } : {}),
       profiles,
+      agentConfigBindings,
+      providerProfileDefaults,
     },
     saving: false,
     saveError: null,
@@ -1019,12 +1030,12 @@ function makeReadySettings(t, { servers = [], providers = ["claude", "codex"], c
 }
 
 function makeDraftPreviewRpc(entries) {
-  return async ({ disabled = [] } = {}) => {
+  return async ({ disabled = [], provider = "claude" } = {}) => {
     const off = new Set(disabled);
     return {
       record: null,
       preview: {
-        provider: "claude",
+        provider,
         entries: entries.map((entry) => {
           if (entry.fixedReason) {
             return { id: entry.id, name: entry.name, kind: entry.kind, status: "skipped", reason: entry.fixedReason };
@@ -2575,4 +2586,113 @@ test("regression: draft Save as profile re-checks duplicate combination and all-
   assert.equal(submittedRace2, true);
   assert.equal(saveSpy.mock.callCount(), 0);
   assert.equal(Boolean(view.findByTestId("session-mcp-save-profile-form")), false);
+});
+
+test("draft card shows auto-apply notice only for matching provider default or any agent binding, and hides after manual switch edit", async (t) => {
+  state.composer.context = "draft";
+  state.composer.agent.provider = "codex";
+  state.composer.agent.metadata = {};
+  state.composer.setMetadata = async (patch) => {
+    state.composer.agent.metadata = { ...state.composer.agent.metadata, ...patch };
+  };
+
+  const servers = [
+    { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+  ];
+  const profiles = [{ id: "prf-1", name: "Coding Light", disabled: ["srv-2"] }];
+  state.rpcImpl = makeDraftPreviewRpc([
+    { id: "srv-1", name: "github", kind: "static" },
+    { id: "srv-2", name: "notion", kind: "static" },
+  ]);
+
+  // 1) No bindings configured -> notice hidden
+  state.settings = makeReadySettings(t, { servers, profiles });
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("2"));
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-bar")));
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")), false);
+
+  // 2) Only claude has a default and no agent bindings -> codex draft does NOT show notice
+  state.settings = makeReadySettings(t, {
+    servers,
+    profiles,
+    providerProfileDefaults: { claude: "prf-1" },
+  });
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")), false);
+
+  // 3) Switching draft to claude (which has a default) -> notice shown
+  state.composer.agent.provider = "claude";
+  await view.render();
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")));
+
+  // 4) Switching back to codex with an agentConfigBinding present -> notice shown
+  state.composer.agent.provider = "codex";
+  state.settings = makeReadySettings(t, {
+    servers,
+    profiles,
+    agentConfigBindings: { "ag-dev": "prf-1" },
+  });
+  await view.render();
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")));
+
+  // 5) User toggles a switch -> manual override takes over, notice disappears immediately
+  await view.press("session-mcp-switch-srv-2");
+  await view.render();
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")), false);
+});
+
+test("running session card shows auto-applied profile source for agentConfig and providerDefault, and hides it when absent", async (t) => {
+  setupRunningAgent({ id: "agent-auto-1", provider: "codex", cwd: "/repo", tag: "tag-auto-1" });
+
+  const makeRecord = (profileSource) => ({
+    record: {
+      provider: "codex",
+      openedAt: 1000,
+      openReason: "create",
+      entries: [
+        { id: "srv-1", name: "github", kind: "static", status: "injected" },
+        { id: "srv-2", name: "notion", kind: "static", status: "skipped", reason: "sessionDisabled" },
+      ],
+      ...(profileSource ? { profileSource } : {}),
+    },
+    preview: null,
+    native: { entries: [], unreadable: [] },
+    changedSinceOpen: false,
+  });
+
+  // 1) agentConfig source
+  state.rpcImpl = async () => makeRecord({
+    kind: "agentConfig",
+    agentConfigName: "Reviewer Agent",
+    profileName: "Read-only",
+  });
+  const view = mount(t);
+  await view.render();
+  await view.waitFor(() => view.hasText("1"));
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-running-profile-source")));
+  assert.equal(
+    view.hasText("sessionRunningAutoApplyAgent profile=Read-only agent=Reviewer Agent"),
+    true,
+  );
+
+  // 2) providerDefault source
+  state.rpcImpl = async () => makeRecord({
+    kind: "providerDefault",
+    profileName: "Coding Light",
+  });
+  await view.press("session-mcp-chip"); // close
+  await view.press("session-mcp-chip"); // reopen triggers refresh
+  await view.waitFor(() => view.hasText("sessionRunningAutoApplyProvider profile=Coding Light provider=codex"));
+
+  // 3) No profileSource (manual or none) -> strip hidden
+  state.rpcImpl = async () => makeRecord(undefined);
+  await view.press("session-mcp-chip");
+  await view.press("session-mcp-chip");
+  await view.waitFor(() => !view.findByTestId("session-mcp-running-profile-source"));
+  assert.equal(Boolean(view.findByTestId("session-mcp-running-profile-source")), false);
 });

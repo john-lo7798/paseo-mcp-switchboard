@@ -11,6 +11,7 @@ import {
   createProfileId,
   effectiveProfileDisabled,
   findMatchedProfile,
+  hasActiveAutoApplyBindings,
   profileSnapshot,
   sameIdSet,
   validateProfileName,
@@ -46,6 +47,7 @@ export function SessionMcpComposerItem({
     provider,
     isRunningSession,
     sessionDisabled,
+    hasManualDisabled,
     metadataLocked,
     setSessionDisabled,
     clearMetadataLocked,
@@ -108,6 +110,8 @@ export function SessionMcpComposerItem({
     : activeSnapshot?.reason === "providerDisabled";
   const botSession = activeSnapshot?.reason === "botSession";
   const editable = mode === "draft" && settingsReady && !staleDraftPreview && !providerDisabled && !settingsUnavailable && !botSession;
+  const showDraftAutoApplyNotice = editable && !hasManualDisabled && hasActiveAutoApplyBindings(settings.values, effectiveProvider);
+  const runningProfileSource = mode === "exact" && !botSession ? (record?.profileSource ?? null) : null;
 
   const rawEntries = activeSnapshot?.entries ?? [];
   const existingServerIds = useMemo(() => {
@@ -525,6 +529,9 @@ export function SessionMcpComposerItem({
         appliedProfileMissingCount={appliedProfileMissingCount}
         canSaveProfile={settingsReady}
         savingProfile={savingProfile || settings.saving}
+        showDraftAutoApplyNotice={showDraftAutoApplyNotice}
+        runningProfileSource={runningProfileSource}
+        runningProvider={effectiveProvider}
         native={data?.native ?? EMPTY_NATIVE}
         onClose={closeModal}
         onRetry={retry}

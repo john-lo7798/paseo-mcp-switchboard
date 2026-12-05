@@ -2,7 +2,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import type { SessionMcpEntry, SessionNativeMcp } from "../shared/session-mcp-contracts.ts";
+import type { SessionMcpEntry, SessionNativeMcp, SessionProfileSource } from "../shared/session-mcp-contracts.ts";
 import type { Profile } from "../shared/switchboard.ts";
 import { ActionButton, Callout, type Theme } from "./controls";
 import { messages } from "./messages";
@@ -115,6 +115,9 @@ export function SessionMcpPopover({
   appliedProfileMissingCount = 0,
   canSaveProfile = false,
   savingProfile = false,
+  showDraftAutoApplyNotice = false,
+  runningProfileSource = null,
+  runningProvider,
   native,
   onClose,
   onRetry,
@@ -154,6 +157,9 @@ export function SessionMcpPopover({
   appliedProfileMissingCount?: number;
   canSaveProfile?: boolean;
   savingProfile?: boolean;
+  showDraftAutoApplyNotice?: boolean;
+  runningProfileSource?: SessionProfileSource | null;
+  runningProvider?: string;
   native: SessionNativeMcp;
   onClose: () => void;
   onRetry: () => void;
@@ -349,6 +355,36 @@ export function SessionMcpPopover({
               </Callout>
             ) : null}
 
+            {mode === "exact" && !botSession && runningProfileSource ? (
+              <View
+                testID="session-mcp-running-profile-source"
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 7,
+                  backgroundColor: colors.surface0,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                }}
+              >
+                <Icon name="Sparkles" size={13} color={colors.accent} />
+                <Text style={{ color: colors.foreground, fontSize: 12, flex: 1 }}>
+                  {runningProfileSource.kind === "agentConfig"
+                    ? t("sessionRunningAutoApplyAgent", {
+                        profile: runningProfileSource.profileName,
+                        agent: runningProfileSource.agentConfigName,
+                      })
+                    : t("sessionRunningAutoApplyProvider", {
+                        profile: runningProfileSource.profileName,
+                        provider: runningProvider ?? "",
+                      })}
+                </Text>
+              </View>
+            ) : null}
+
             {showProfileBar ? (
               <View
                 testID="session-mcp-profile-bar"
@@ -500,6 +536,18 @@ export function SessionMcpPopover({
                         }}
                       />
                     ))}
+                  </View>
+                ) : null}
+
+                {showDraftAutoApplyNotice ? (
+                  <View
+                    testID="session-mcp-draft-auto-apply-notice"
+                    style={{ flexDirection: "row", alignItems: "flex-start", gap: 5 }}
+                  >
+                    <Icon name="Info" size={12} color={colors.foregroundMuted} />
+                    <Text style={{ color: colors.foregroundMuted, fontSize: 11.5, flex: 1 }}>
+                      {t("sessionDraftAutoApplyNotice")}
+                    </Text>
                   </View>
                 ) : null}
 
