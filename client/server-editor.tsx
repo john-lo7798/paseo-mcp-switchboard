@@ -1,6 +1,6 @@
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Modal, SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Text, View } from "react-native";
 import { isOAuthEndpoint, oauthResourceKey } from "../shared/oauth-contracts.ts";
 import { isReservedServerName, McpServerConfig, serverName, type ServerDraft, type ServerEntry } from "../shared/switchboard.ts";
@@ -130,7 +130,7 @@ export function ServerEditor({ theme, open, entry, names, saving, onClose, onSav
           ) : null}
         </SettingsCard>
         {type === "stdio" ? (
-          <>
+          <Fragment key="stdio">
             <Field theme={theme} label={t("command")} placeholder="npx" value={command} onChangeText={setCommand} disabled={saving} />
             <Field
               theme={theme}
@@ -152,9 +152,9 @@ export function ServerEditor({ theme, open, entry, names, saving, onClose, onSav
               multiline
               disabled={saving}
             />
-          </>
+          </Fragment>
         ) : (
-          <>
+          <Fragment key="remote">
             <Field theme={theme} label={t("url")} placeholder="https://api.example.com/mcp" value={url} onChangeText={setUrl} disabled={saving} />
             <Field
               theme={theme}
@@ -166,7 +166,7 @@ export function ServerEditor({ theme, open, entry, names, saving, onClose, onSav
               multiline
               disabled={saving}
             />
-          </>
+          </Fragment>
         )}
         {entry?.auth === "oauth" && type !== "http" ? (
           <Callout theme={theme} tone="warning">

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, useEffect, useState } from "react";
 import { create } from "react-test-renderer";
 import { switchboardSettings } from "../../shared/switchboard.ts";
+import { MockTextInput } from "./text-input.mjs";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -149,7 +150,7 @@ mock.module("@getpaseo/plugin/client/ui", { namedExports: {
   SettingsSection: passthrough,
   SettingsSelect: "SettingsSelect",
   SettingsSwitch: "SettingsSwitch",
-  TextInput: "TextInput",
+  TextInput: MockTextInput,
   ScrollView: "ScrollView",
   Modal: modal,
   copyText: async (value) => { state.copies.push(value); throw new Error("fixture clipboard denied"); },

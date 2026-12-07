@@ -1,5 +1,5 @@
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
-import { SettingsCard, TextInput } from "@getpaseo/plugin/client/ui";
+import { SettingsCard } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -7,7 +7,7 @@ import { composioConnectedAppsRpc, composioToolkitsRpc, type ComposioToolkit } f
 import { ToolkitIcon } from "./composio-icon";
 import { connectedAppsQueryKey } from "./composio-query-keys";
 import { ToolkitDetails } from "./composio-toolkit-details";
-import { ActionButton, Callout, GRID_GAP, gridCardWidth, type Theme } from "./controls";
+import { ActionButton, Callout, GRID_GAP, gridCardWidth, UncontrolledTextInput, type Theme } from "./controls";
 import { messages } from "./messages";
 
 const PAGE_STEP = 12;
@@ -144,10 +144,11 @@ export function ComposioCatalog({ theme, hostId, onAuthError }: { theme: Theme; 
             maxWidth: SEARCH_BAR_MAX_WIDTH,
           }}
         >
-          <TextInput
+          <UncontrolledTextInput
             accessibilityLabel={t("composioSearch")}
             autoCapitalize="none"
             autoCorrect={false}
+            defaultValue={input}
             onChangeText={setInput}
             onSubmitEditing={submitSearch}
             placeholder={t("composioSearchPlaceholder")}
@@ -166,7 +167,6 @@ export function ComposioCatalog({ theme, hostId, onAuthError }: { theme: Theme; 
               paddingHorizontal: 12,
               paddingVertical: 0,
             }}
-            value={input}
           />
           <Pressable
             accessibilityRole="button"

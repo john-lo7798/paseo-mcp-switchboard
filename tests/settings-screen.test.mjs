@@ -5,6 +5,63 @@ import { testSubscription } from "../shared/connection-contracts.ts";
 import { COMPOSIO_SERVER_ID } from "../shared/session-mcp-contracts.ts";
 import { emptyOAuthStatus, mountScreen } from "./helpers/settings-screen.mjs";
 
+test("editable inputs keep a fixed defaultValue during typing and reset or prefill when reopened", async (t) => {
+  const screen = mountScreen(t, { platform: "ios" });
+  const servers = Array.from({ length: 8 }, (_, i) => ({
+    id: `srv-${i}`, name: `server-${i}`, enabled: true, config: { type: "stdio", command: "npx" },
+  }));
+  await screen.render(screen.ready("ime", {
+    servers,
+    profiles: [{ id: "prf-existing", name: "原来的名称", disabled: ["srv-0"] }],
+  }));
+
+  const assertTyping = async (input, initial, typed) => {
+    assert.equal(input()?.props.value, undefined);
+    assert.equal(input()?.props.defaultValue, initial);
+    assert.equal(input()?.props.displayedText, initial);
+    await act(async () => input().props.onChangeText(typed));
+    assert.equal(input()?.props.value, undefined);
+    assert.equal(input()?.props.defaultValue, initial);
+    assert.equal(input()?.props.displayedText, typed);
+  };
+
+  await screen.press("addServer");
+  await assertTyping(() => screen.find("TextInput", { accessibilityLabel: "name" }), "", "zhong");
+  const command = () => screen.find("TextInput", { accessibilityLabel: "command" });
+  const url = () => screen.find("TextInput", { accessibilityLabel: "url" });
+  const switchTransport = (type) => act(async () => screen.find("SettingsSelect", { label: "transport" }).props.onValueChange(type));
+  await act(async () => command().props.onChangeText("npx"));
+  await switchTransport("http");
+  assert.equal(url()?.props.displayedText, "");
+  await act(async () => url().props.onChangeText("https://example.test/mcp"));
+  await switchTransport("stdio");
+  assert.equal(command()?.props.displayedText, "npx");
+  await switchTransport("http");
+  assert.equal(url()?.props.displayedText, "https://example.test/mcp");
+  await screen.press("cancel");
+
+  await screen.press("createProfile");
+  const createName = () => screen.find("TextInput", { testID: "profile-create-name-input" });
+  const search = () => screen.find("TextInput", { testID: "profile-switches-search" });
+  await assertTyping(createName, "", "中文名称");
+  await assertTyping(search, "", "server-1");
+  assert.equal(Boolean(screen.find("Pressable", { testID: "profile-switch-srv-0" })), false);
+  await screen.pressTestId("profile-switches-search-clear");
+  assert.equal(search()?.props.displayedText, "");
+  assert.equal(Boolean(screen.find("Pressable", { testID: "profile-switch-srv-0" })), true);
+  await screen.press("cancel");
+  await screen.press("createProfile");
+  assert.equal(createName()?.props.displayedText, "");
+  await screen.press("cancel");
+
+  await screen.press("renameNamed");
+  const renameName = () => screen.find("TextInput", { accessibilityLabel: "profileName" });
+  await assertTyping(renameName, "原来的名称", "新的名称");
+  await screen.press("cancel");
+  await screen.press("renameNamed");
+  assert.equal(renameName()?.props.displayedText, "原来的名称");
+});
+
 test("failed background settings reads retain open editor input and save against the latest revision", async (t) => {
   const screen = mountScreen(t);
   const { toasts } = screen.mocks;
@@ -29,7 +86,7 @@ test("failed background settings reads retain open editor input and save against
   assert.equal(screen.save.mock.callCount(), 0);
 
   await screen.render(screen.ready("newer"));
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.value, "typed-name");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.displayedText, "typed-name");
   const beforeToasts = toasts.length;
   await screen.press("save");
   assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "name" })), false);
@@ -253,8 +310,8 @@ test("editor save failure keeps the modal open with user input and shows an erro
   });
   await screen.press("save");
   assert.equal(screen.save.mock.callCount(), 1);
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.value, "kept-name");
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "command" })?.props.value, "uvx");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.displayedText, "kept-name");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "command" })?.props.displayedText, "uvx");
   assert.ok(screen.text("dialogSaveError"));
 });
 
@@ -268,11 +325,11 @@ test("editing detects a simultaneous change to the same server and keeps the typ
   await screen.render(screen.ready("rev-2", { servers: [updated] }));
   await screen.press("save");
   assert.equal(screen.save.mock.callCount(), 0);
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.value, "keep-my-edit");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "name" })?.props.displayedText, "keep-my-edit");
   assert.ok(screen.text("serverEditConflict"));
   await screen.press("cancel");
   await screen.press("editNamed");
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "url" })?.props.value, updated.config.url);
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "url" })?.props.displayedText, updated.config.url);
   await screen.render(screen.ready("rev-3"));
   await screen.press("save");
   assert.equal(screen.save.mock.callCount(), 0);
@@ -436,7 +493,7 @@ test("import JSON saves immediately with distinct IDs and keeps input on failure
   await screen.press("importValid");
   assert.equal(screen.save.mock.callCount(), 1);
   assert.ok(screen.text("dialogSaveError"));
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "json" })?.props.value, payload);
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "json" })?.props.displayedText, payload);
 
   allowSave = true;
   await screen.press("importValid");
@@ -453,6 +510,8 @@ test("import JSON saves immediately with distinct IDs and keeps input on failure
     { id: first.id, name: "imported", enabled: true, config: { type: "stdio", command: "npx" } },
     { id: second.id, name: "second", enabled: true, config: { type: "http", url: "https://example.test/mcp" } },
   ]);
+  await screen.press("importJson");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "json" })?.props.displayedText, "");
 });
 
 test("adding and removing a custom provider in settings saves immediately and closes the form only on success", async (t) => {
@@ -465,7 +524,7 @@ test("adding and removing a custom provider in settings saves immediately and cl
   await act(async () => screen.find("TextInput", { accessibilityLabel: "providerId" }).props.onChangeText("custom-cli"));
   await screen.press("addProvider");
   assert.equal(screen.save.mock.callCount(), 1);
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "providerId" }).props.value, "custom-cli");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "providerId" }).props.displayedText, "custom-cli");
 
   allowSave = true;
   await screen.press("addProvider");
@@ -813,7 +872,7 @@ test("settings screen lists profiles, flags deleted servers, and renames via SDK
   const modal = screen.find("Modal", { title: "renameProfile" });
   assert.equal(Boolean(modal), true);
   const input = modal.findAllByType("TextInput")[0];
-  assert.equal(input?.props.value, "Coding");
+  assert.equal(input?.props.displayedText, "Coding");
 
   // Empty name rejected
   await act(async () => input.props.onChangeText("   "));
@@ -860,7 +919,7 @@ test("settings screen lists profiles, flags deleted servers, and renames via SDK
   await screen.press("save");
   assert.equal(Boolean(screen.text("profileEditConflict")), true);
   assert.equal(screen.save.mock.callCount(), 1);
-  assert.equal(screen.find("Modal", { title: "renameProfile" }).findAllByType("TextInput")[0]?.props.value, "MyDraft");
+  assert.equal(screen.find("Modal", { title: "renameProfile" }).findAllByType("TextInput")[0]?.props.displayedText, "MyDraft");
 });
 
 test("settings screen deletes a profile only after ConfirmModal confirmation and guards against conflicts", async (t) => {
@@ -1039,7 +1098,7 @@ test("profile edit switches search appears at 8+ servers, keeps hidden switches 
   // Reopen -> search cleared; filter to Beta-Docs and click Turn all on -> affects full list (clears hidden srv-1 too, preserves read-only srv-8)
   await screen.render(screen.ready("rev-9", screen.save.mock.calls[0].arguments[0]));
   await act(async () => screen.findAll("Pressable", { accessibilityLabel: "editSwitchesNamed" })[0].props.onPress());
-  assert.equal(screen.find("TextInput", { testID: "profile-switches-search" })?.props.value, "");
+  assert.equal(screen.find("TextInput", { testID: "profile-switches-search" })?.props.displayedText, "");
   await act(async () => screen.find("TextInput", { testID: "profile-switches-search" }).props.onChangeText("beta"));
   await act(async () => screen.find("Pressable", { testID: "profile-switches-reset-all-on" }).props.onPress());
   await screen.press("save");
@@ -1176,7 +1235,7 @@ test("settings screen create profile retains draft on save failure and blocks co
   assert.equal(screen.save.mock.callCount(), 1);
   assert.equal(Boolean(screen.find("Modal", { title: "createProfile" })), true);
   assert.equal(Boolean(screen.text("dialogSaveError")), true);
-  assert.equal(screen.find("TextInput", { testID: "profile-create-name-input" })?.props.value, "Lite");
+  assert.equal(screen.find("TextInput", { testID: "profile-create-name-input" })?.props.displayedText, "Lite");
   assert.equal(screen.find("Pressable", { testID: "profile-switch-srv-1" })?.props.accessibilityState?.checked, false);
 
   // Another client concurrently saved a profile with the same switches -> immediately disables Save

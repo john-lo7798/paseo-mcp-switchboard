@@ -1,10 +1,10 @@
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { SessionMcpEntry, SessionNativeMcp, SessionProfileSource } from "../shared/session-mcp-contracts.ts";
 import type { Profile } from "../shared/switchboard.ts";
-import { ActionButton, Callout, type Theme } from "./controls";
+import { ActionButton, Callout, UncontrolledTextInput, type Theme } from "./controls";
 import { messages } from "./messages";
 import { type ProfileNameError, sameIdSet, validateProfileName } from "./profiles";
 import { NativeMcpList, PluginInjectedList } from "./session-mcp-lists";
@@ -177,6 +177,7 @@ export function SessionMcpPopover({
   const [saveError, setSaveError] = useState<SaveProfileError | undefined>(undefined);
   const [updateConfirm, setUpdateConfirm] = useState<{ original: Profile; error?: UpdateProfileError } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchResetKey, setSearchResetKey] = useState(0);
   const pendingOpenSettingsRef = useRef(false);
   const onOpenSettingsRef = useRef(onOpenSettings);
   onOpenSettingsRef.current = onOpenSettings;
@@ -202,6 +203,8 @@ export function SessionMcpPopover({
   useEffect(() => {
     if (!open) {
       setSearchQuery("");
+      // The modal can keep its content mounted during the exit animation.
+      setSearchResetKey((key) => key + 1);
       setUpdateConfirm(null);
     }
   }, [open]);
@@ -661,7 +664,7 @@ export function SessionMcpPopover({
                       </Text>
                     </View>
 
-                    <TextInput
+                    <UncontrolledTextInput
                       testID="session-mcp-profile-name-input"
                       accessibilityLabel={t("profileName")}
                       autoCapitalize="none"
@@ -670,7 +673,7 @@ export function SessionMcpPopover({
                       placeholder={t("sessionProfileNamePlaceholder")}
                       placeholderTextColor={colors.foregroundMuted}
                       spellCheck={false}
-                      value={profileName}
+                      defaultValue={profileName}
                       onChangeText={(next) => {
                         setProfileName(next);
                         if (saveError) setSaveError(undefined);
@@ -762,6 +765,7 @@ export function SessionMcpPopover({
                   toggleableIds={toggleableIds}
                   sessionDisabledIds={sessionDisabledIds}
                   searchQuery={searchQuery}
+                  searchResetKey={searchResetKey}
                   onSearchChange={setSearchQuery}
                   onToggleEntry={onToggleEntry}
                 />

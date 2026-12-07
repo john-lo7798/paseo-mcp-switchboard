@@ -23,6 +23,7 @@ type Connection = { url: string; accountId?: string; known?: string[] };
 type AccountAction = { kind: "rename" | "remove"; accountId: string };
 const POLL_MS = 4000;
 const POLL_LIMIT = 5 * 60_000;
+const ALIAS_MAX_LENGTH = 120;
 
 export function ToolkitDetails({ theme, hostId, toolkit, onClose, onAuthError }: {
   theme: Theme; hostId: string; toolkit: ComposioToolkit; onClose: () => void; onAuthError: () => void;
@@ -35,6 +36,7 @@ export function ToolkitDetails({ theme, hostId, toolkit, onClose, onAuthError }:
   const connect = useRpc(composioConnectRpc);
   const remove = useRpc(composioRemoveRpc);
   const [alias, setAlias] = useState("");
+  const [aliasInputKey, setAliasInputKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [accountAction, setAccountAction] = useState<AccountAction>();
@@ -204,12 +206,13 @@ export function ToolkitDetails({ theme, hostId, toolkit, onClose, onAuthError }:
 
             <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 }}>
               <Field
+                key={aliasInputKey}
                 theme={theme}
                 label={t("composioAlias")}
                 placeholder={t("composioAliasPlaceholder")}
                 value={alias}
                 disabled={busy || Boolean(link) || Boolean(poll)}
-                onChangeText={(value) => setAlias(value.slice(0, 120))}
+                onChangeText={setAlias}
               />
               {link ? (
                 <View style={row}>
@@ -224,6 +227,7 @@ export function ToolkitDetails({ theme, hostId, toolkit, onClose, onAuthError }:
                         if (!mountedRef.current || openTokenRef.current !== token) return;
                         setLink(undefined);
                         setAlias("");
+                        setAliasInputKey((key) => key + 1);
                         setPoll({ accountId: current.accountId, known: current.known, until: Date.now() + POLL_LIMIT });
                       }).catch(() => {
                         if (!mountedRef.current || openTokenRef.current !== token) return;
@@ -254,7 +258,7 @@ export function ToolkitDetails({ theme, hostId, toolkit, onClose, onAuthError }:
                     const known = accounts.data.incomplete ? undefined : accounts.data.accounts.map(({ id }) => id);
                     run(async () => {
                       setPollExpired(false);
-                      const result = await connect({ slug, alias: alias.trim() || undefined });
+                      const result = await connect({ slug, alias: alias.slice(0, ALIAS_MAX_LENGTH).trim() || undefined });
                       if (mountedRef.current) setLink({ ...result, known });
                     });
                   }}
@@ -339,7 +343,7 @@ function AccountRename({ theme, account, busy, run, onClose, refresh }: {
         placeholder={t("composioAliasPlaceholder")}
         value={alias}
         disabled={busy}
-        onChangeText={(value) => setAlias(value.slice(0, 120))}
+        onChangeText={setAlias}
       />
       <View style={row}>
         <ActionButton
@@ -348,7 +352,7 @@ function AccountRename({ theme, account, busy, run, onClose, refresh }: {
           tone="primary"
           disabled={busy}
           onPress={() => run(async () => {
-            await rename({ slug: account.slug, accountId: account.id, alias: alias.trim() });
+            await rename({ slug: account.slug, accountId: account.id, alias: alias.slice(0, ALIAS_MAX_LENGTH).trim() });
             onClose();
             refresh();
           })}

@@ -52,6 +52,7 @@ export function useOAuthEntryActions({ theme, status, disabled, refresh }: {
   const [busy, setBusy] = useState(false);
   const [paste, setPaste] = useState(false);
   const [callback, setCallback] = useState("");
+  const [callbackInputKey, setCallbackInputKey] = useState(0);
   const [finishError, setFinishError] = useState(false);
   const [confirmDisconnectUrl, setConfirmDisconnectUrl] = useState<string | null>(null);
   const pendingKey = status?.pending?.expiresAt ?? status?.url;
@@ -153,6 +154,7 @@ export function useOAuthEntryActions({ theme, status, disabled, refresh }: {
       {paste ? (
         <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 }}>
           <Field
+            key={callbackInputKey}
             theme={theme}
             label={t("oauthCallback")}
             hint={t("oauthCallbackHint")}
@@ -175,6 +177,7 @@ export function useOAuthEntryActions({ theme, status, disabled, refresh }: {
             onPress={() => {
               const callbackUrl = callback.trim();
               setCallback("");
+              setCallbackInputKey((key) => key + 1);
               setFinishError(false);
               run(async () => {
                 const result = await finish({ callbackUrl });

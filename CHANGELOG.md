@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.10.1] - 2026-12-07
+
+### Fixed
+
+- Fixed an issue that prevented users from selecting Chinese characters with Pinyin and other input methods in plugin fields such as Profile names, search boxes, and MCP entries in the Paseo app on iPhone.
+
 ## [0.10.0] - 2026-12-06
 
 ### Changed

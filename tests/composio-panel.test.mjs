@@ -15,7 +15,9 @@ test("Composio settings save immediately and reserve the managed name in the edi
   await screen.press("composioApplyName");
   const [renamed] = screen.save.mock.calls.at(-1).arguments;
   assert.deepEqual(renamed.composio, { name: "router", enabled: true });
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "composioServerName" })?.props.displayedText, "composio");
   await screen.render(screen.ready("three", renamed));
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "composioServerName" })?.props.displayedText, "router");
   await screen.press("addServer");
   await act(async () => {
     screen.find("TextInput", { accessibilityLabel: "name" }).props.onChangeText("router");
@@ -41,9 +43,9 @@ for (const draft of ["next-router", "invalid name"]) {
     const [values, revision] = screen.save.mock.calls[0]?.arguments ?? [];
     assert.deepEqual(values?.composio, { name: "router", enabled: false });
     assert.equal(revision, "one");
-    assert.equal(input().props.value, draft);
+    assert.equal(input().props.displayedText, draft);
     await screen.render(screen.ready("two", values));
-    assert.equal(input().props.value, draft);
+    assert.equal(input().props.displayedText, draft);
     await screen.press("composioApplyName");
     if (draft === "next-router") {
       assert.deepEqual(screen.save.mock.calls[1]?.arguments[0].composio, { name: draft, enabled: false });
@@ -65,7 +67,7 @@ test("Composio blocks enabling a duplicate default name and preserves the name d
   await act(async () => toggle().props.onValueChange(true));
   assert.equal(screen.save.mock.callCount(), 0);
   assert.equal(toggle().props.value, false);
-  assert.equal(input().props.value, "my-router");
+  assert.equal(input().props.displayedText, "my-router");
   assert.ok(screen.text("duplicateName"));
 
   await screen.press("composioApplyName");
@@ -85,7 +87,7 @@ test("Composio name drafts keep the original conflict baseline after further typ
   await act(async () => input().props.onChangeText("my-router2"));
   await screen.press("composioApplyName");
   assert.equal(screen.save.mock.callCount(), 0);
-  assert.equal(input().props.value, "other-router");
+  assert.equal(input().props.displayedText, "other-router");
   assert.ok(screen.text("composioNameConflict"));
 });
 
@@ -96,7 +98,7 @@ test("Composio resets a conflicting name draft and lets the user save a new edit
   await act(async () => input().props.onChangeText("my-router"));
   await screen.render(screen.ready("two", { composio: { name: "latest-router", enabled: true } }));
   await screen.press("composioApplyName");
-  assert.equal(input().props.value, "latest-router");
+  assert.equal(input().props.displayedText, "latest-router");
   assert.ok(screen.text("composioNameConflict"));
   assert.equal(screen.save.mock.callCount(), 0);
 
@@ -157,7 +159,7 @@ test("Composio clears a rejected MCP client key and submits a trimmed project ke
   await act(async () => input().props.onChangeText("  ck_fixture  "));
   await screen.press("composioSaveKey");
   assert.equal(submitKey.mock.callCount(), 0, "an MCP client key must not reach the key RPC");
-  assert.equal(input()?.props.value, "");
+  assert.equal(input()?.props.displayedText, "");
   assert.equal(screen.text("composioKeyFormat")?.props.accessibilityRole, "alert");
   assert.equal(Boolean(screen.text("composioKeyHint")), true);
   assert.equal(screen.mocks.toasts.length, 0);
