@@ -14,7 +14,6 @@ let state;
 beforeEach(() => {
   const mocks = {
     conflictsRead: async () => ({ conflicts: [], unreadable: [] }),
-    agentConfigsRead: async () => ({ status: "ready", agentConfigs: [] }),
     oauthStatus: emptyOAuthStatus(),
     composioHandlers: new Map(),
     openedAuthorizationUrls: [],
@@ -36,7 +35,6 @@ beforeEach(() => {
   // 每个用例复用同一组 RPC 函数。导出弹窗的 effect 依赖函数身份。
   mocks.rpcs = {
     "switchboard.native-conflicts": (input) => mocks.conflictsRead(input),
-    "switchboard.agent-configs.list": (input) => mocks.agentConfigsRead(input),
     "switchboard.export": async ({ format }) => {
       mocks.exportsRead.push(format);
       return { text: "fixture-export-" + format, containsSecrets: true, skipped: [], notes: [] };
@@ -221,16 +219,14 @@ export function mountScreen(t, { compact = false, platform = "web", dimensions, 
     assert.equal(Boolean(check()), true);
   };
   const waitForText = (value) => waitFor(() => text(value));
-  const toggleClaudeOff = async () => {
-    if (!find("SettingsSwitch", { label: "claude" })) await press("manageProviders");
-    await act(async () => find("SettingsSwitch", { label: "claude" }).props.onValueChange(false));
-  };
+  const pressTestId = (testID) => act(async () => find("Pressable", { testID }).props.onPress());
+  const toggleClaudeOff = () => pressTestId("provider-switch-claude");
   const refreshOAuth = () => act(async () => { await queryClient.invalidateQueries({ queryKey: ["switchboard", "first", "oauth-status"] }); });
   const dismissModal = async () => {
     assert.equal(typeof testState.dismissModal, "function", "Expected an open Modal to dismiss");
     await testState.dismissModal();
   };
-  return { mocks: testState, save, reload, ready, render, unmount, find, findAll, press, text, waitFor, waitForText, toggleClaudeOff, refreshOAuth, dismissModal };
+  return { mocks: testState, save, reload, ready, render, unmount, find, findAll, press, pressTestId, text, waitFor, waitForText, toggleClaudeOff, refreshOAuth, dismissModal };
 }
 
 export function captureComposioPoll(t) {

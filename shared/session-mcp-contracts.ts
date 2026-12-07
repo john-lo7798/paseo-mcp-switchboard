@@ -27,10 +27,7 @@ const sessionMcpPreview = z.object({
   entries: z.array(sessionMcpEntry),
   reason: z.enum(["providerDisabled", "settingsUnavailable", "botSession"]).optional(),
 });
-const sessionProfileSource = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("agentConfig"), agentConfigName: z.string(), profileName: z.string() }),
-  z.object({ kind: z.literal("providerDefault"), profileName: z.string() }),
-]);
+const sessionProfileSource = z.object({ kind: z.literal("providerDefault"), profileName: z.string() });
 const sessionMcpRecord = sessionMcpPreview.extend({
   openedAt: z.number().int().nonnegative(),
   openReason: z.enum(["create", "resume", "refresh", "import"]),

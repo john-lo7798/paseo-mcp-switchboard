@@ -14,7 +14,6 @@ type Handler = (input: unknown, context: PluginHandlerContext & { signal?: Abort
 export function startPlugin(
   home: string, read: SettingsRead,
   readAgent: AgentRead = async () => ({ provider: "codex", labels: {} }),
-  readConfig: () => unknown = async () => ({ config: {} }),
 ) {
   const handlers = new Map<string, Handler>();
   let hook: OpenHook | undefined;
@@ -43,7 +42,6 @@ export function startPlugin(
   const create = createHook;
   assert.ok(create);
   const paseo = {
-    config: { get: readConfig },
     agents: { ref: (agentId: string) => ({ async refresh() {
       const agent = await readAgent(agentId);
       return agent ? { agent } : null;

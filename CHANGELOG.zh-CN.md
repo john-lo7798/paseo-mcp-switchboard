@@ -4,6 +4,18 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.0] - 未发布
+
+### 变更
+
+- 在「Profile 组合」下方的「Provider」区块统一管理注入开关和默认 Profile。
+- 草稿 MCP 卡片直接预览当前 Provider 的默认 Profile，手动选择前会跟随 Provider 切换。
+- 点击已选中的 Profile 或「全部打开」时，草稿开关保持原样。
+
+### 移除
+
+- 移除按 Agent 配置绑定 Profile。由 0.9 升级时会丢弃这些绑定，保留已保存的 Profile 和 Provider 默认设置。
+
 ## [0.9.0] - 2026-12-05
 
 ### 新增

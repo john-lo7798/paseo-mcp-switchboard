@@ -153,7 +153,7 @@ const entry: ServerEntry = { id: "Example_1-a", name: "Example_1-a", enabled: tr
 
 test("provides host defaults and accepts a valid name", () => {
   assert.deepEqual(switchboardSettings.schema.parse({}), {
-    providers: DEFAULT_PROVIDERS, servers: [], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {},
+    providers: DEFAULT_PROVIDERS, servers: [], profiles: [], providerProfileDefaults: {},
   });
   assert.deepEqual(switchboardSettings.schema.parse({ servers: [entry] }).servers, [entry]);
 });

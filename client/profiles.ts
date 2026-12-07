@@ -169,39 +169,17 @@ export function buildProfileDisabledForDraftUpdate(
 
 export function countProfileBindings(
   profileId: string,
-  values: Pick<SwitchboardValues, "agentConfigBindings" | "providerProfileDefaults">,
+  values: Pick<SwitchboardValues, "providerProfileDefaults">,
 ): number {
-  let count = 0;
-  for (const boundId of Object.values(values.agentConfigBindings ?? {})) {
-    if (boundId === profileId) count++;
-  }
-  for (const boundId of Object.values(values.providerProfileDefaults ?? {})) {
-    if (boundId === profileId) count++;
-  }
-  return count;
+  return Object.values(values.providerProfileDefaults).filter((id) => id === profileId).length;
 }
 
-export function hasActiveAutoApplyBindings(
-  values: Pick<SwitchboardValues, "profiles" | "agentConfigBindings" | "providerProfileDefaults">,
-  provider?: string,
-): boolean {
-  const profileIds = new Set(values.profiles.map((profile) => profile.id));
-  if (profileIds.size === 0) return false;
-  for (const boundId of Object.values(values.agentConfigBindings ?? {})) {
-    if (profileIds.has(boundId)) return true;
-  }
-  if (!provider) return false;
-  const defaultId = values.providerProfileDefaults?.[provider];
-  return defaultId !== undefined && profileIds.has(defaultId);
-}
-
-export function filterAgentConfigsByQuery<T extends { name: string; provider: string }>(
-  items: readonly T[],
-  query: string,
-): readonly T[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return items;
-  return items.filter(
-    (item) => item.name.toLowerCase().includes(needle) || item.provider.toLowerCase().includes(needle),
-  );
+export function cleanProviderProfileDefaults(values: SwitchboardValues): SwitchboardValues {
+  const profileIds = new Set(values.profiles.map(({ id }) => id));
+  return {
+    ...values,
+    providerProfileDefaults: Object.fromEntries(
+      Object.entries(values.providerProfileDefaults).filter(([, id]) => profileIds.has(id)),
+    ),
+  };
 }

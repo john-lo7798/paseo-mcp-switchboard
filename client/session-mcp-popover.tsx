@@ -115,7 +115,7 @@ export function SessionMcpPopover({
   appliedProfileMissingCount = 0,
   canSaveProfile = false,
   savingProfile = false,
-  showDraftAutoApplyNotice = false,
+  draftDefaultSourceProvider,
   runningProfileSource = null,
   runningProvider,
   native,
@@ -157,7 +157,7 @@ export function SessionMcpPopover({
   appliedProfileMissingCount?: number;
   canSaveProfile?: boolean;
   savingProfile?: boolean;
-  showDraftAutoApplyNotice?: boolean;
+  draftDefaultSourceProvider?: string;
   runningProfileSource?: SessionProfileSource | null;
   runningProvider?: string;
   native: SessionNativeMcp;
@@ -196,7 +196,7 @@ export function SessionMcpPopover({
   const updateTarget = updateConfirm?.original ?? (canUpdateAppliedProfile ? appliedProfile : null);
   const showUpdateButton = Boolean(updateTarget && onUpdateProfile);
   const updateDisabled = locked || !canSaveProfile || savingProfile;
-  const showProfileBar = editable && !botSession && toggleableTotal > 0;
+  const showProfileBar = editable && !botSession && (toggleableTotal > 0 || draftDefaultSourceProvider !== undefined);
   const showProfileChips = profiles.length > 0 || !isAllOn;
 
   useEffect(() => {
@@ -372,15 +372,10 @@ export function SessionMcpPopover({
               >
                 <Icon name="Sparkles" size={13} color={colors.accent} />
                 <Text style={{ color: colors.foreground, fontSize: 12, flex: 1 }}>
-                  {runningProfileSource.kind === "agentConfig"
-                    ? t("sessionRunningAutoApplyAgent", {
-                        profile: runningProfileSource.profileName,
-                        agent: runningProfileSource.agentConfigName,
-                      })
-                    : t("sessionRunningAutoApplyProvider", {
-                        profile: runningProfileSource.profileName,
-                        provider: runningProvider ?? "",
-                      })}
+                  {t("sessionRunningAutoApplyProvider", {
+                    profile: runningProfileSource.profileName,
+                    provider: runningProvider ?? "",
+                  })}
                 </Text>
               </View>
             ) : null}
@@ -516,6 +511,7 @@ export function SessionMcpPopover({
                       disabled={locked}
                       chipId="session-mcp-profile-all-on"
                       onPress={() => {
+                        if (isAllOn) return;
                         setUpdateConfirm(null);
                         onApplyAllOn?.();
                       }}
@@ -531,6 +527,7 @@ export function SessionMcpPopover({
                         disabled={locked}
                         chipId={`session-mcp-profile-${profile.id}`}
                         onPress={() => {
+                          if (matchedProfile?.id === profile.id) return;
                           setUpdateConfirm(null);
                           onApplyProfile?.(profile);
                         }}
@@ -539,14 +536,14 @@ export function SessionMcpPopover({
                   </View>
                 ) : null}
 
-                {showDraftAutoApplyNotice ? (
+                {draftDefaultSourceProvider ? (
                   <View
-                    testID="session-mcp-draft-auto-apply-notice"
+                    testID="session-mcp-draft-default-source"
                     style={{ flexDirection: "row", alignItems: "flex-start", gap: 5 }}
                   >
-                    <Icon name="Info" size={12} color={colors.foregroundMuted} />
+                    <Icon name="Sparkles" size={12} color={colors.accent} />
                     <Text style={{ color: colors.foregroundMuted, fontSize: 11.5, flex: 1 }}>
-                      {t("sessionDraftAutoApplyNotice")}
+                      {t("sessionDraftDefaultSource", { provider: draftDefaultSourceProvider })}
                     </Text>
                   </View>
                 ) : null}

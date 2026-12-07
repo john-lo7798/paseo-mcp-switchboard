@@ -52,7 +52,7 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 }
 ```
 
-4. **选择注入到哪些 Provider：** Provider 是全局设置，安装后默认已勾选 `claude`、`codex`、`antigravity`、`better-paseo-antigravity`（这 4 种已实测能收到并调用注入的 MCP）。开着的服务器（包括 Composio MCP）都会注入给已勾选的 Provider；如果一个都不勾，就不会注入给任何 agent，界面也会给出警告。你可以点服务器列表上方的 **管理 Provider**，在弹窗里开关或手动添加 Provider。
+4. **选择注入到哪些 Provider：** Provider 是全局设置，安装后默认已勾选 `claude`、`codex`、`antigravity`、`better-paseo-antigravity`（这 4 种已实测能收到并调用注入的 MCP）。开着的服务器（包括 Composio MCP）都会注入给已勾选的 Provider；如果一个都不勾，就不会注入给任何 agent，界面也会给出警告。在「Profile 组合」下方的「Provider」区块开关注入，或添加自定义 Provider。
 5. **OAuth 登录：** 对支持动态客户端注册的远程 Streamable HTTP MCP（如 Notion、Linear），在编辑器里打开 **OAuth 登录**（要求 HTTPS 网址；本机调试允许 `localhost`/`127.0.0.1`），保存后点 **登录**，再点 **在浏览器中授权**。
 6. **连接测试：** 对已保存的 HTTP 或 stdio 服务器点 **测试**，可检查连通性并查看第一页工具数。测试 stdio 服务器前会先弹出确认窗（展示目标主机、命令、参数和环境变量键名），点“取消”不会下载或运行任何东西。暂不支持旧版 SSE 的连接测试。
 7. **导出配置：** 点 **导出配置**，可将已保存且已启用的条目生成 **Claude JSON**、**Codex TOML** 或 **Antigravity JSON** 文本供手动复制。导出不包含插件保存的 OAuth 凭据（OAuth 条目只导出上游 URL，需要在目标 CLI 里重新登录），但你自己填写在 URL、headers 和 env 里的内容会原样导出。导出不会向磁盘写任何文件。
@@ -71,15 +71,11 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 - **原生配置：** 只读读取当前 Provider 对应 CLI 配置文件里的 MCP 名称（`claude` 读 `~/.claude.json` 含对应项目配置、`codex` 读 `~/.codex/config.toml`、`antigravity` / `better-paseo-antigravity` 读 `~/.gemini/config/mcp_config.json`），草稿未选模型时显示全部三份配置文件里的名字。该分组标明「推测 · 可能不全」，会标出与总控台条目同名的冲突项，并提示无法读取的文件。宽屏下弹窗底部提供「打开 MCP 总控台设置」按钮；当入口位于 Paseo 自己的弹层里时（手机、窄屏及部分中等宽度），底部改为一行文字说明设置在哪里。
 - **这里看不到的：** Paseo 自带的、其他插件注入的、项目 `.mcp.json` 里的、CLI 插件自带的 MCP，以及 `codex_apps` 都不会在这里显示；也不显示实际连接是否成功。
 
-### 自动套用 Profile
+### 按 Provider 设置默认 Profile
 
-保存一个 Profile 后，打开总控台设置里的 **自动套用 Profile**。在 **按 Agent 配置** 下，为某份 Paseo 智能体配置选择 Profile。在 **按 Provider 默认** 下，为已启用的 Provider 选择兜底的 Profile，包括自定义 Provider。
+保存一个 Profile 后，在「Provider」区块里为已开启注入的 Provider 选择默认 Profile，自定义 Provider 也适用。关闭注入会保留默认设置，重新开启后恢复生效。移除自定义 Provider 或删除 Profile 时，会一起清除关联的默认设置。
 
-在 Paseo 界面新建或通过 Paseo MCP 派出的会话中，草稿 MCP 卡片的手动开关优先，其次是 Agent 配置绑定、Provider 默认，最后打开所有已启用的服务器。可能自动套用时，草稿卡片会显示一行说明。Paseo 在草稿阶段不向插件提供所选的 Agent 配置，所以具体套用哪个 Profile 要到会话启动后才知道。运行中的会话卡片有注入记录时会显示「已自动套用 X · 来自 …」。
-
-Agent 配置需要填写系统提示词才能绑定。同一 Provider 下，若一份配置的系统提示词以另一份开头，较长的那份（或相同的两份）无法绑定，从这些配置新建会话时使用 Provider 默认（如果已设置）。这些配置的已有绑定会保留显示并可解除。Agent 配置或 Provider 的 ID 为 `__proto__` 等特殊值时，绑定无法保存。
-
-总控台会读取 Paseo 的智能体配置来列出设置页的绑定选项。在创建会话时，只有已保存 Agent 配置绑定且会话带系统提示词，才会读取智能体配置。总控台只使用配置的 ID、名称、Provider 和系统提示词，提示词在 daemon 内存里比对，不写入插件存储或日志，也不发给客户端或外部服务。
+在 Paseo 界面新建或通过 Paseo MCP 派出的会话中，依次采用草稿 MCP 卡片的手动选择、Provider 默认、所有已启用的服务器全部打开。默认 Profile 已被删除时，同样会全部打开。草稿卡片直接预览当前 Provider 的默认 Profile，直到你拨动开关或选了其他组合。有注入记录的运行中卡片会显示「已自动套用「X」· 来自 codex 默认」之类的来源。
 
 ## OAuth 登录与本机网关
 
@@ -103,12 +99,14 @@ Agent 配置需要填写系统提示词才能绑定。同一 Provider 下，若�
   - `antigravity` 与 `better-paseo-antigravity`（`~/.gemini/config/mcp_config.json`）：**原生配置里的版本生效**，插件清单里同名的那条会被悄悄忽略（例如在插件里换了 token，Antigravity 的 agent 仍会用旧值）。
   - 保存时的同名提示就是为了避免这种情况，建议同名服务器只留一处。
 - **不支持 MCP 的 provider：** 请只勾选支持 MCP 的 provider，勾选不支持 MCP 的 provider 会导致对应的 agent 启动失败。
-- **数据存储** — 服务器清单、已保存的 **Profile**、自动套用绑定以及请求头、环境变量里的 token 以明文保存在 daemon 机器的 `$PASEO_HOME/plugin-settings/mcp-switchboard/`（`PASEO_HOME` 默认为 `~/.paseo`，权限 `600`）。Agent 启动时，启用的条目会传给已勾选的 Provider。
+- **数据存储** — 服务器清单、已保存的 **Profile**、Provider 默认设置以及请求头、环境变量里的 token 以明文保存在 daemon 机器的 `$PASEO_HOME/plugin-settings/mcp-switchboard/`（`PASEO_HOME` 默认为 `~/.paseo`，权限 `600`）。Agent 启动时，启用的条目会传给已勾选的 Provider。
 - **会话状态隐私与卸载残留** — 插件会在 agent 的 `metadata` 里写入随机标识 `mcpSwitchboardTag` 来对应会话，并在草稿中手动改开关或自动套用 Profile 时写入关闭名单 `mcpSwitchboardDisabled`（只存服务器 ID）。卸载插件后，这两个键会留在已有 agent 的 metadata 里。每个会话的注入记录及其显示的自动套用来源名称只存在 daemon 内存中（最多保留 50 条，插件重载后清空）。弹窗不显示 URL、headers、env 值或 token，从原生配置文件里只读取服务器名称。
-- **降级** — 设置格式版本仍为 `2`。
-  - **原地装回 0.8.x** — 在 0.8.x 里保存一次设置会清除两类自动套用绑定，已保存的 Profile 本身会保留。
-  - **原地装回 0.7.x** — 在 0.7.x 里保存一次设置会清除已保存的 Profile 和自动套用绑定。在 0.7.x 里重开会话时也会忽略按会话关闭的名单。
-  - **先卸载再安装** — 卸载插件会删除插件的设置目录，服务器清单、Profile 和绑定都会丢失（`credentials.json` 会保留）。
+- **默认 Profile 的数据流向** — 创建会话时，总控台用当前 Provider ID 和已保存的设置解析默认 Profile，把关闭的服务器 ID 复制到新会话。这项功能不读取 Paseo 的智能体配置或系统提示词。
+- **从 0.9 升级** — 设置格式仍为版本 `2`。读取时会丢弃 Agent 配置绑定，下次保存后该字段从文件中移除。已保存的 Profile 和 Provider 默认设置会保留。
+- **降级**
+  - **原地装回 0.8.x** — 在 0.8.x 里保存一次设置会清除 Provider 默认设置，已保存的 Profile 本身会保留。
+  - **原地装回 0.7.x** — 在 0.7.x 里保存一次设置会清除已保存的 Profile 和 Provider 默认设置。在 0.7.x 里重开会话时也会忽略按会话关闭的名单。
+  - **先卸载再安装** — 卸载插件会删除插件的设置目录，服务器清单、Profile 和 Provider 默认设置都会丢失（`credentials.json` 会保留）。
 - **弹层与窄屏下的设置跳转限制：** 当 MCP 入口位于 Paseo 自己的弹层里时（手机、窄屏及部分中等宽度），卡片底部不再提供「打开 MCP 总控台设置」跳转按钮，改为一行文字说明设置在哪里，原因是 Paseo 宿主的弹层不会随页面跳转关闭、会挡住设置页（上游 issue：`getpaseo/paseo#12078`）。
 - **连接测试：** 仅测试已保存的配置。stdio 测试会在 daemon 主机上运行保存的命令（最长 60 秒），使用 `npx`、`uvx`、`docker` 等命令时可能下载软件包；执行前会弹窗确认，点“取消”不会下载或运行任何东西。
 - **暂不支持与后续计划：** 暂不支持旧版 SSE 的 OAuth 和连接测试、写回各 CLI 的原生配置。

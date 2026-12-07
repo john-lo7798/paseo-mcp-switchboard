@@ -4,6 +4,18 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.10.0] - Unreleased
+
+### Changed
+
+- Choose which providers receive MCP servers and set their default Profiles in the same Providers section below Profiles.
+- The draft MCP card previews the current provider's default Profile and follows provider changes until you make a manual selection.
+- Clicking an already selected Profile or **All on** leaves the draft switches as they are.
+
+### Removed
+
+- Agent config bindings for Profiles. Upgrading from 0.9 discards those bindings and keeps saved Profiles and provider defaults.
+
 ## [0.9.0] - 2026-12-05
 
 ### Added

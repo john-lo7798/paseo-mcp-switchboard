@@ -86,6 +86,7 @@ export const switchboardSettings = defineSettings({
       ? { ...entry, config: { ...entry.config, url: oauthResourceKey(entry.config.url) } }
       : entry)).default([]),
     providers: z.array(providerId).default(() => [...DEFAULT_PROVIDERS]),
+    customProviders: z.array(providerId).optional(),
     composio: composioSettings.optional(),
     profiles: z.array(profile).superRefine((profiles, ctx) => {
       const ids = new Set<string>();
@@ -98,7 +99,6 @@ export const switchboardSettings = defineSettings({
         names.add(normalized);
       });
     }).default([]),
-    agentConfigBindings: z.record(z.string().min(1), serverId).default({}),
     providerProfileDefaults: z.record(providerId, serverId).default({}),
   }).superRefine(({ servers, composio }, ctx) => {
     const ids = new Set<string>();
@@ -116,16 +116,15 @@ export const switchboardSettings = defineSettings({
     if (composio && names.has(composio.name)) {
       ctx.addIssue({ code: "custom", path: ["composio", "name"], message: "duplicateName" });
     }
-  }).transform((values) => {
-    const profileIds = new Set(values.profiles.map(({ id }) => id));
-    return {
-      ...values,
-      agentConfigBindings: Object.fromEntries(Object.entries(values.agentConfigBindings).filter(([, id]) => profileIds.has(id))),
-      providerProfileDefaults: Object.fromEntries(Object.entries(values.providerProfileDefaults).filter(([, id]) => profileIds.has(id))),
-    };
   }),
 });
 export type SwitchboardValues = z.infer<typeof switchboardSettings.schema>;
+
+export function findProviderDefaultProfile(values: SwitchboardValues, provider: string | undefined): Profile | undefined {
+  if (!provider || !values.providers.includes(provider)) return;
+  const id = values.providerProfileDefaults[provider];
+  return values.profiles.find((profile) => profile.id === id);
+}
 
 const nativeConflict = z.object({ name: z.string(), sources: z.array(z.string()) });
 const nativeConflictReport = z.object({
