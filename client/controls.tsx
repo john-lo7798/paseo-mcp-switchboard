@@ -1,6 +1,6 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useState } from "react";
+import { type ComponentPropsWithoutRef, type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 export type Theme = PluginSurfaceProps["theme"];
@@ -202,6 +202,12 @@ export function ConfirmModal({
   );
 }
 
+export function UncontrolledTextInput({ defaultValue, ...props }: Omit<ComponentPropsWithoutRef<typeof TextInput>, "value">) {
+  // React Native passes defaultValue to the native view as text, so keep it fixed while typing.
+  const [initialValue] = useState(defaultValue);
+  return <TextInput {...props} defaultValue={initialValue} />;
+}
+
 export function Field({ theme, label, hint, placeholder, value, onChangeText, multiline = false, disabled, secureTextEntry }: {
   theme: Theme;
   label: string;
@@ -218,10 +224,11 @@ export function Field({ theme, label, hint, placeholder, value, onChangeText, mu
     <View style={{ gap: 4 }}>
       <Text style={{ color: colors.foreground, fontWeight: "600" }}>{label}</Text>
       {hint ? <Text style={{ color: colors.foregroundMuted }}>{hint}</Text> : null}
-      <TextInput
+      <UncontrolledTextInput
         accessibilityLabel={label}
         autoCapitalize="none"
         autoCorrect={false}
+        defaultValue={value}
         editable={!disabled}
         multiline={multiline}
         onChangeText={onChangeText}
@@ -239,7 +246,6 @@ export function Field({ theme, label, hint, placeholder, value, onChangeText, mu
           padding: 10,
           textAlignVertical: multiline ? "top" : "center",
         }}
-        value={value}
       />
     </View>
   );
@@ -322,6 +328,7 @@ export function SearchInput({
 }) {
   const { colors } = theme;
   const [focused, setFocused] = useState(false);
+  const [inputKey, setInputKey] = useState(0);
   return (
     <View
       testID={`${testID}-container`}
@@ -338,16 +345,18 @@ export function SearchInput({
       }}
     >
       <Icon name="Search" size={13} color={colors.foregroundMuted} />
-      <TextInput
+      <UncontrolledTextInput
+        key={inputKey}
         testID={testID}
         accessibilityLabel={accessibilityLabel}
+        autoFocus={focused}
         autoCapitalize="none"
         autoCorrect={false}
+        defaultValue={value}
         editable={!disabled}
         placeholder={placeholder}
         placeholderTextColor={colors.foregroundMuted}
         spellCheck={false}
-        value={value}
         onChangeText={onChangeText}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
@@ -367,7 +376,10 @@ export function SearchInput({
           accessibilityRole="button"
           accessibilityLabel={clearLabel}
           hitSlop={6}
-          onPress={() => onChangeText("")}
+          onPress={() => {
+            onChangeText("");
+            setInputKey((key) => key + 1);
+          }}
           style={({ pressed }) => ({
             padding: 2,
             opacity: pressed ? 0.6 : 1,

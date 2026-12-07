@@ -6,6 +6,7 @@ import { baseRequest } from "../server/fixtures/oauth-runtime.ts";
 import { oauthHome } from "../server/fixtures/oauth.ts";
 import { startPlugin } from "../server/fixtures/plugin.ts";
 import { sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
+import { MockTextInput } from "./helpers/text-input.mjs";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,7 +111,7 @@ mock.module("@getpaseo/plugin/client/ui", {
       MockModal,
       { Content: passthrough },
     ),
-    TextInput: "TextInput",
+    TextInput: MockTextInput,
     SettingsCard: passthrough,
     SettingsSection: passthrough,
     SettingsSelect: "SettingsSelect",
@@ -211,7 +212,7 @@ function mount(t, { compact = false, onOpenSettings = () => {} } = {}) {
     return Array.isArray(children) ? children.join("") : String(children ?? "");
   });
   const hasText = (expected) => allTexts().includes(expected);
-  const findByTestId = (testID) => rendered.root.findAll((node) => node.props?.testID === testID)[0];
+  const findByTestId = (testID) => rendered.root.findAll((node) => typeof node.type === "string" && node.props?.testID === testID)[0];
   const findModal = () => rendered.root.findAllByType("PaseoModal")[0];
   const modalCount = () => rendered.root.findAllByType("PaseoModal").length;
   const press = async (testID) => {
@@ -1285,6 +1286,8 @@ test("save as profile validates empty/duplicate names, disables on matching comb
 
   await view.press("session-mcp-save-profile-open");
   await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-name-input")));
+  assert.equal(view.findByTestId("session-mcp-profile-name-input")?.props.value, undefined);
+  assert.equal(view.findByTestId("session-mcp-profile-name-input")?.props.defaultValue, "");
 
   // Empty name blocked
   await view.press("session-mcp-profile-save-submit");
@@ -1305,7 +1308,10 @@ test("save as profile validates empty/duplicate names, disables on matching comb
 
   // Valid name saves ONLY profiles while keeping servers, providers, composio intact
   await act(async () => { view.findByTestId("session-mcp-profile-name-input").props.onChangeText("  Backend  "); });
+  assert.equal(view.findByTestId("session-mcp-profile-name-input")?.props.defaultValue, "");
+  assert.equal(view.findByTestId("session-mcp-profile-name-input")?.props.displayedText, "  Backend  ");
   await view.press("session-mcp-profile-save-submit");
+  assert.equal(Boolean(view.findByTestId("session-mcp-profile-name-input")), false);
   assert.equal(readySettings.save.mock.callCount(), 1);
   const [savedValues, savedRevision] = readySettings.save.mock.calls[0].arguments;
   assert.equal(savedRevision, "rev-9");
@@ -1900,6 +1906,11 @@ test("session card search appears at 8+ plugin entries, keeps hidden states/coun
   await act(async () => { view.findByTestId("session-mcp-search").props.onChangeText("no-match-xyz"); });
   assert.equal(view.hasText("noMatchingServers"), true);
 
+  await view.press("session-mcp-search-clear");
+  assert.equal(view.findByTestId("session-mcp-search")?.props.displayedText, "");
+  assert.equal(view.hasText("noMatchingServers"), false);
+  await act(async () => { view.findByTestId("session-mcp-search").props.onChangeText("no-match-xyz"); });
+
   // Clicking All on while filtered resets full list (including hidden entries)
   await view.press("session-mcp-profile-all-on");
   await view.render();
@@ -1910,7 +1921,38 @@ test("session card search appears at 8+ plugin entries, keeps hidden states/coun
   await act(async () => { view.findModal().props.onOpenChange(false); });
   await view.press("session-mcp-chip");
   await view.waitFor(() => Boolean(view.findByTestId("session-mcp-search")));
-  assert.equal(view.findByTestId("session-mcp-search")?.props.value, "");
+  assert.equal(view.findByTestId("session-mcp-search")?.props.displayedText, "");
+});
+
+test("regression: reopening during the modal exit animation clears session MCP search text", async (t) => {
+  state.delayModalUnmount = true;
+  state.composer.context = "draft";
+  const entries = Array.from({ length: 8 }, (_, i) => ({ id: `srv-${i + 1}`, name: `tool-${i + 1}`, kind: "static" }));
+  state.settings = makeReadySettings(t, {
+    servers: entries.map(({ id, name }) => ({ id, name, enabled: true, config: { type: "stdio", command: "npx" } })),
+  });
+  state.rpcImpl = makeDraftPreviewRpc(entries);
+
+  const view = mount(t, { compact: true });
+  await view.render();
+  await view.waitFor(() => view.hasText("sessionCountWillInject count=8"));
+  await view.press("session-mcp-sheet-row");
+  const searchInput = () => view.findByTestId("session-mcp-search");
+  await view.waitFor(() => Boolean(searchInput()));
+  const input = searchInput();
+  await act(async () => input.props.onChangeText("no-match-xyz"));
+  assert.equal(searchInput() === input, true);
+  assert.equal(searchInput()?.props.displayedText, "no-match-xyz");
+  assert.equal(view.hasText("noMatchingServers"), true);
+
+  await act(async () => view.findModal().props.onOpenChange(false));
+  assert.equal(view.findModal()?.props.open, false);
+  assert.equal(state.pendingModalCloses.length, 1);
+  await view.press("session-mcp-sheet-row");
+  assert.equal(view.findModal()?.props.open, true);
+  assert.equal(searchInput()?.props.displayedText, "");
+  assert.equal(Boolean(view.findByTestId("session-mcp-search-clear")), false);
+  assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), true);
 });
 
 test("regression: globally enabled oauthUnavailable entry stays toggleable in draft, keeps reason during optimistic toggle-on, and updates profile cleanly", async (t) => {

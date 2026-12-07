@@ -1,9 +1,9 @@
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useRef, useState } from "react";
 import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { Profile, SwitchboardValues } from "../shared/switchboard.ts";
-import { ActionButton, Callout, ConfirmModal, EntryToggle, Field, SearchInput, type Theme } from "./controls";
+import { ActionButton, Callout, ConfirmModal, EntryToggle, Field, SearchInput, UncontrolledTextInput, type Theme } from "./controls";
 import { messages } from "./messages";
 import {
   buildProfileDisabledForSettingsEdit,
@@ -669,7 +669,7 @@ export function ProfilesSection({
                     </Text>
                   ) : null}
                 </View>
-                <TextInput
+                <UncontrolledTextInput
                   testID="profile-create-name-input"
                   accessibilityLabel={t("profileName")}
                   autoFocus={!compact}
@@ -680,7 +680,7 @@ export function ProfilesSection({
                   placeholderTextColor={colors.foregroundMuted}
                   returnKeyType={canSave ? "done" : "default"}
                   spellCheck={false}
-                  value={dialog.name}
+                  defaultValue={dialog.name}
                   onFocus={() => setCreateNameFocused(true)}
                   onBlur={() => {
                     setCreateNameFocused(false);

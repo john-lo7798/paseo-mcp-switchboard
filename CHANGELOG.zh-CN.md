@@ -4,6 +4,12 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.1] - 2026-12-07
+
+### 修复
+
+- 修复在 iPhone 的 Paseo App 里用拼音等输入法时，无法在插件的 Profile 名称、搜索框和 MCP 条目等输入框里选字输入中文的问题。
+
 ## [0.10.0] - 2026-12-06
 
 ### 变更

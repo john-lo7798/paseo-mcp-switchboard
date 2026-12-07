@@ -26,9 +26,11 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
   const [busy, setBusy] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [key, setKey] = useState("");
+  const [keyInputRevision, setKeyInputRevision] = useState(0);
   const [keyFormatError, setKeyFormatError] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [nameEdit, setNameEdit] = useState<{ previous: string; value: string }>();
+  const [nameInputKey, setNameInputKey] = useState(0);
   const [nameError, setNameError] = useState<"invalidName" | "reservedName" | "duplicateName" | "composioNameConflict">();
   const status = useQuery({
     queryKey: ["switchboard", hostId, "composio-status"], queryFn: () => statusRpc({}),
@@ -64,7 +66,12 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
     }
     if (names.has(parsed.data)) return setNameError("duplicateName");
     setNameError(undefined);
-    void onSave({ name: parsed.data, enabled }).then((saved) => { if (saved) setNameEdit(undefined); });
+    void onSave({ name: parsed.data, enabled }).then((saved) => {
+      if (saved) {
+        setNameEdit(undefined);
+        setNameInputKey((key) => key + 1);
+      }
+    });
   }
 
   const identity = [state?.account?.email, state?.account?.org].filter(Boolean).join(" / ");
@@ -172,6 +179,7 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
                 {showKey ? (
                   <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 }}>
                     <Field
+                      key={keyInputRevision}
                       theme={theme}
                       label={t("composioKey")}
                       placeholder="ak_…"
@@ -190,6 +198,7 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
                       onPress={() => {
                         const apiKey = key.trim();
                         setKey("");
+                        setKeyInputRevision((revision) => revision + 1);
                         if (!apiKey.startsWith("ak_")) {
                           setKeyFormatError(true);
                           return;
@@ -216,6 +225,7 @@ export function ComposioPanel({ theme, hostId, hostLabel, compact, config, names
 
             <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 }}>
               <Field
+                key={`${nameInputKey}:${nameEdit?.previous ?? name}`}
                 theme={theme}
                 label={t("composioServerName")}
                 placeholder={DEFAULT_COMPOSIO_NAME}

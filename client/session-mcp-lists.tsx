@@ -84,6 +84,7 @@ export function PluginInjectedList({
   toggleableIds,
   sessionDisabledIds,
   searchQuery = "",
+  searchResetKey,
   onSearchChange,
   onToggleEntry,
 }: {
@@ -100,6 +101,7 @@ export function PluginInjectedList({
   toggleableIds?: ReadonlySet<string>;
   sessionDisabledIds?: ReadonlySet<string>;
   searchQuery?: string;
+  searchResetKey?: number;
   onSearchChange?: (value: string) => void;
   onToggleEntry?: (id: string, enabled: boolean) => void;
 }) {
@@ -172,6 +174,7 @@ export function PluginInjectedList({
         <View style={{ gap: 6 }}>
           {showSearch && onSearchChange ? (
             <SearchInput
+              key={searchResetKey}
               theme={theme}
               compact={compact}
               testID="session-mcp-search"

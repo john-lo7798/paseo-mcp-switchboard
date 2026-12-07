@@ -8,6 +8,8 @@ test("Composio account connection opens in two steps and polls every four second
   const { composioHandlers, openedAuthorizationUrls } = screen.mocks;
   const url = "https://connect.composio.dev/link/fixture";
   const calls = [];
+  const alias = `  ${"中文".repeat(70)}`;
+  const connectCalls = [];
   const account = { id: "new-account", slug: "gmail", state: "connected", alias: "Work" };
   let connected = false;
   let deadline;
@@ -24,18 +26,24 @@ test("Composio account connection opens in two steps and polls every four second
   });
   composioHandlers.set("switchboard.composio.accounts.connect", async (input) => {
     assert.equal(input.slug, "gmail");
+    connectCalls.push(input);
     return { url, accountId: account.id };
   });
   await openComposioApp(screen);
   await screen.waitForText("composioNoAccounts");
   const before = calls.length;
   const opened = openedAuthorizationUrls.length;
+  const aliasInput = () => screen.find("TextInput", { accessibilityLabel: "composioAlias" });
+  await act(async () => aliasInput().props.onChangeText(alias));
+  assert.equal(aliasInput().props.displayedText, alias);
   await screen.press("composioConnect");
   await screen.waitForText("composioOpenAuth");
+  assert.deepEqual(connectCalls, [{ slug: "gmail", alias: "中文".repeat(59) }]);
   assert.equal(openedAuthorizationUrls.length, opened);
   assert.equal(poll(), undefined);
   await screen.press("composioOpenAuth");
   assert.deepEqual(openedAuthorizationUrls.slice(opened), [url]);
+  assert.equal(aliasInput().props.displayedText, "");
   assert.ok(poll());
   assert.ok(deadline);
   await act(async () => poll()());
@@ -260,7 +268,7 @@ test("Composio cancelling a prepared authorization link unlocks alias input with
   assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "composioOpenAuth" })), false);
   assert.ok(screen.find("Pressable", { accessibilityLabel: "composioConnect" }));
   assert.equal(aliasInput().props.editable, true);
-  assert.equal(aliasInput().props.value, "Work");
+  assert.equal(aliasInput().props.displayedText, "Work");
   assert.equal(poll(), undefined);
   assert.equal(openedAuthorizationUrls.length, beforeOpened);
 });
@@ -292,7 +300,7 @@ test("Composio ignores stale openExternalUrl resolution after cancel and rejecti
   await screen.press("cancel");
   await act(async () => resolveOpen());
   assert.equal(aliasInput().props.editable, true);
-  assert.equal(aliasInput().props.value, "Work");
+  assert.equal(aliasInput().props.displayedText, "Work");
   assert.equal(poll(), undefined);
   assert.equal(screen.text("composioCheckingAccount")?.props.children, undefined);
 
@@ -315,6 +323,8 @@ test("Composio refreshes reopened detail accounts when an in-flight rename or re
   const screen = mountScreen(t);
   const { composioHandlers } = screen.mocks;
   let accounts = [{ id: "acc-1", slug: "gmail", state: "connected", alias: "Personal" }];
+  const savedAlias = "新的别名".repeat(30);
+  const replacement = `${savedAlias}继续输入`;
   let connectedReads = 0;
   let resolveRename;
   let resolveRemove;
@@ -332,7 +342,8 @@ test("Composio refreshes reopened detail accounts when an in-flight rename or re
       incomplete: false,
     };
   });
-  composioHandlers.set("switchboard.composio.accounts.rename", () => new Promise((resolve) => { resolveRename = resolve; }));
+  const rename = t.mock.fn(() => new Promise((resolve) => { resolveRename = resolve; }));
+  composioHandlers.set("switchboard.composio.accounts.rename", rename);
   composioHandlers.set("switchboard.composio.accounts.remove", () => new Promise((resolve) => { resolveRemove = resolve; }));
 
   await screen.render(screen.ready("one"));
@@ -344,16 +355,19 @@ test("Composio refreshes reopened detail accounts when an in-flight rename or re
   // Start rename, close modal, reopen immediately (reads stale alias), then finish rename.
   await screen.press("composioRename");
   const renameInput = screen.findAll("TextInput", { accessibilityLabel: "composioAlias" })[0];
-  await act(async () => renameInput.props.onChangeText("Work"));
+  assert.equal(renameInput.props.displayedText, "Personal");
+  await act(async () => renameInput.props.onChangeText(replacement));
+  assert.equal(renameInput.props.displayedText, replacement);
   await screen.press("save");
+  assert.deepEqual(rename.mock.calls[0]?.arguments, [{ slug: "gmail", accountId: "acc-1", alias: savedAlias }]);
   await act(async () => screen.find("Modal", { title: "Gmail" }).props.onOpenChange(false));
   assert.equal(Boolean(screen.find("Modal", { title: "Gmail" })), false);
 
   await screen.press("Gmail");
   await screen.waitForText("Personal");
-  accounts = [{ id: "acc-1", slug: "gmail", state: "connected", alias: "Work" }];
+  accounts = [{ id: "acc-1", slug: "gmail", state: "connected", alias: savedAlias }];
   await act(async () => resolveRename({ ok: true }));
-  await screen.waitForText("Work");
+  await screen.waitForText(savedAlias);
   assert.equal(Boolean(screen.text("Personal")), false);
 
   // Start remove, close modal, reopen immediately (reads stale account), then finish remove.
@@ -363,11 +377,11 @@ test("Composio refreshes reopened detail accounts when an in-flight rename or re
   assert.equal(Boolean(screen.find("Modal", { title: "Gmail" })), false);
 
   await screen.press("Gmail");
-  await screen.waitForText("Work");
+  await screen.waitForText(savedAlias);
   const readsBeforeRemove = connectedReads;
   accounts = [];
   await act(async () => resolveRemove({ ok: true }));
   await screen.waitForText("composioNoAccounts");
-  assert.equal(Boolean(screen.text("Work")), false);
+  assert.equal(Boolean(screen.text(savedAlias)), false);
   assert.ok(connectedReads > readsBeforeRemove);
 });

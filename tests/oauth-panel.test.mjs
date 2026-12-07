@@ -63,6 +63,7 @@ test("a callback mismatch while sign-in is pending prompts recopying the address
   await act(async () => screen.find("TextInput", { accessibilityLabel: "oauthCallback" }).props.onChangeText("stale address"));
   await screen.press("oauthFinish");
   await screen.waitForText("oauthCallbackRetry");
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "oauthCallback" })?.props.displayedText, "");
   assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "oauthSignIn" })), false);
   screen.mocks.oauthStatus = { ...emptyOAuthStatus(), entries: [{ name: entry.name, url: entry.config.url, state: "signedOut" }] };
   await screen.refreshOAuth();
