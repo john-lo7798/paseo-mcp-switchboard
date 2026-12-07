@@ -1,11 +1,11 @@
 {
   "id": "mcp-switchboard",
   "name": "MCP Switchboard",
-  "description": "Unified MCP manager for Paseo agents: OAuth sign-in, Composio integration, no CLI config edits.",
+  "description": "Manage MCP servers for Paseo agents with profiles, OAuth sign-in, and Composio—without editing native CLI configs.",
   "translations": {
     "zh-CN": {
       "name": "MCP 总控台",
-      "description": "统一管理 MCP，支持 OAuth 登录与 Composio 集成，不改各 CLI 原生配置。"
+      "description": "统一管理 Paseo agent 的 MCP 服务器，支持 Profile、OAuth 登录与 Composio 集成，不修改各 CLI 原生配置文件。"
     }
   },
   "icon": "assets/icon.png",

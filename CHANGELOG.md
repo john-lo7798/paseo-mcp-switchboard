@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.10.2] - 2026-12-07
+
+### Changed
+
+- Updated the plugin listing screenshots for the new settings layout and provider default Profiles, and reworded the plugin description. No code changes.
+
 ## [0.10.1] - 2026-12-07
 
 ### Fixed
