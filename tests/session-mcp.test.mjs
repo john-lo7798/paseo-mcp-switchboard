@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 import { act, createContext, createElement, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "react-test-renderer";
+import { baseRequest } from "../server/fixtures/oauth-runtime.ts";
+import { oauthHome } from "../server/fixtures/oauth.ts";
+import { startPlugin } from "../server/fixtures/plugin.ts";
+import { sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1004,7 +1008,6 @@ function makeReadySettings(t, {
   providers = ["claude", "codex"],
   composio,
   profiles = [],
-  agentConfigBindings = {},
   providerProfileDefaults = {},
   revision = "rev-1",
   saveImpl,
@@ -1019,7 +1022,6 @@ function makeReadySettings(t, {
       providers,
       ...(composio ? { composio } : {}),
       profiles,
-      agentConfigBindings,
       providerProfileDefaults,
     },
     saving: false,
@@ -2379,7 +2381,8 @@ test("regression: switching draft from enabled claude to disabled codex disables
 
   assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
   assert.equal(Boolean(view.findByTestId("session-mcp-profile-bar")), false);
-  assert.equal(view.hasText("sessionBannerProviderOff provider=codex"), true);
+  assert.equal(view.hasText("sessionLoading"), true);
+  assert.equal(view.hasText("sessionBannerProviderOff provider=codex"), false);
   assert.equal(setMetadata.mock.callCount(), 0);
 
   // Release RPC -> still cleanly renders providerDisabled for codex
@@ -2502,7 +2505,7 @@ test("session card SearchInput suppresses inner focus outline and highlights out
   assert.equal(container()?.props.style.borderColor, theme.colors.border);
 });
 
-test("regression: draft Save as profile re-checks duplicate combination and all-on against latest settings before saving", async (t) => {
+test("regression: settings changes prevent saving a stale draft Profile that becomes a duplicate or all-on", async (t) => {
   state.composer = {
     context: "draft",
     agent: {
@@ -2538,28 +2541,23 @@ test("regression: draft Save as profile re-checks duplicate combination and all-
     .find((node) => node.props.testID === "session-mcp-profile-name-input");
   await act(async () => { nameInput.props.onChangeText("RaceCopy"); });
 
-  // Race 1: a new settings object (rev-2) arrives with a profile matching the current switches;
-  // render it and trigger submit in layout phase, before the passive effect cleans up the old save form.
+  // The settings revision adds a profile matching the draft. Block submission even before effects run.
   state.settings = makeReadySettings(t, {
     revision: "rev-2",
     servers,
     profiles: [{ id: "prf-remote", name: "RemoteSame", disabled: ["srv-1"] }],
     saveImpl: saveSpy,
   });
-  let submittedRace1 = false;
   await view.renderBeforeEffects(() => {
-    assert.equal(view.hasText("RemoteSame"), true);
-    const submitBtn = view.findByTestId("session-mcp-profile-save-submit");
-    assert.equal(Boolean(submitBtn), true);
-    submittedRace1 = true;
-    submitBtn.props.onPress();
+    assert.equal(view.hasText("sessionLoading"), true);
+    assert.equal(Boolean(view.findByTestId("session-mcp-profile-save-submit")), false);
   });
-  assert.equal(submittedRace1, true);
+  await view.waitFor(() => view.findByTestId("session-mcp-profile-prf-remote")?.props.accessibilityState.selected === true);
   assert.equal(saveSpy.mock.callCount(), 0);
   assert.equal(Boolean(view.findByTestId("session-mcp-save-profile-form")), false);
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState.disabled, true);
 
-  // Race 2: reopen save form on rev-3 (clean profiles), then a new settings object (rev-4) disables srv-1
-  // so effective switches become all-on; render rev-4 and submit before the passive effect closes the form.
+  // Reopen the form, then a settings revision disables srv-1 globally, leaving all draft switches on.
   state.settings = makeReadySettings(t, { revision: "rev-3", servers, profiles: [], saveImpl: saveSpy });
   await view.render();
   await view.press("session-mcp-save-profile-open");
@@ -2576,79 +2574,179 @@ test("regression: draft Save as profile re-checks duplicate combination and all-
     profiles: [],
     saveImpl: saveSpy,
   });
-  let submittedRace2 = false;
   await view.renderBeforeEffects(() => {
-    const submitBtn = view.findByTestId("session-mcp-profile-save-submit");
-    assert.equal(Boolean(submitBtn), true);
-    submittedRace2 = true;
-    submitBtn.props.onPress();
+    assert.equal(view.hasText("sessionLoading"), true);
+    assert.equal(Boolean(view.findByTestId("session-mcp-profile-save-submit")), false);
   });
-  assert.equal(submittedRace2, true);
+  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-2")));
+  assert.equal(view.hasText("sessionProfileAllOn"), true);
   assert.equal(saveSpy.mock.callCount(), 0);
   assert.equal(Boolean(view.findByTestId("session-mcp-save-profile-form")), false);
+  assert.equal(view.findByTestId("session-mcp-save-profile-open")?.props.accessibilityState.disabled, true);
 });
 
-test("draft card shows auto-apply notice only for matching provider default or any agent binding, and hides after manual switch edit", async (t) => {
-  state.composer.context = "draft";
-  state.composer.agent.provider = "codex";
-  state.composer.agent.metadata = {};
-  state.composer.setMetadata = async (patch) => {
-    state.composer.agent.metadata = { ...state.composer.agent.metadata, ...patch };
-  };
+for (const revisionChanges of [false, true]) {
+  test(`draft waits for a matching preview after ${revisionChanges ? "a settings revision change" : "switching Provider"}`, async (t) => {
+    const firstProvider = "fixture-first";
+    const nextProvider = "fixture-next";
+    const servers = [{ id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } }];
+    const profiles = [{ id: "prf-1", name: "Empty", disabled: ["srv-1"] }];
+    const defaults = { [nextProvider]: "prf-1" };
+    state.settings = makeReadySettings(t, { servers, profiles, providers: [firstProvider, ...(revisionChanges ? [] : [nextProvider])],
+      providerProfileDefaults: revisionChanges ? {} : defaults });
+    state.composer.context = "draft";
+    state.composer.agent.provider = revisionChanges ? nextProvider : firstProvider;
+    state.composer.agent.metadata = { mcpSwitchboardTag: "draft-preview-refresh" };
 
+    const { home } = await oauthHome(t);
+    const app = startPlugin(home, async () => state.settings);
+    t.after(app.cleanup);
+    let releasePreview;
+    let heldPreview;
+    state.rpcImpl = (input) => heldPreview ? heldPreview.then(() => app.rpc(sessionMcpRpc, input)) : app.rpc(sessionMcpRpc, input);
+
+    const view = mount(t, { compact: revisionChanges });
+    const trigger = revisionChanges ? "session-mcp-sheet-row" : "session-mcp-chip";
+    const beforeLabel = revisionChanges ? "sessionSheetProviderOff" : "1";
+    await view.render();
+    await view.waitFor(() => view.hasText(beforeLabel));
+    await view.press(trigger);
+    await view.waitFor(() => view.hasText(revisionChanges ? `sessionBannerProviderOff provider=${nextProvider}` : "· sessionCountWillInject count=1"));
+
+    const beforeRequests = state.rpcCalls.length;
+    heldPreview = new Promise((resolve) => { releasePreview = resolve; });
+    if (revisionChanges) {
+      state.settings = makeReadySettings(t, { revision: "rev-2", servers, profiles, providers: [firstProvider, nextProvider] });
+    } else {
+      state.composer.agent.provider = nextProvider;
+    }
+
+    function assertWaitingForPreview() {
+      assert.equal(view.hasText("sessionLoading"), true, `Rendered: ${view.allTexts().join(" | ")}`);
+      assert.equal(view.hasText(beforeLabel), false);
+      assert.equal(view.allTexts().some((text) => text.includes("sessionCountWillInject")), false);
+      assert.equal(Boolean(view.findByTestId("session-mcp-switch-srv-1")), false);
+    }
+    await view.renderBeforeEffects(assertWaitingForPreview);
+    assertWaitingForPreview();
+    assert.equal(state.rpcCalls.length, beforeRequests + 1);
+    assert.equal(state.rpcCalls.at(-1).provider, nextProvider);
+
+    const metadata = state.composer.agent.metadata;
+    const created = await app.create({ request: { config: { cwd: "/tmp", provider: nextProvider }, workspaceId: null, metadata } });
+    const opened = await app.hook({ request: { ...baseRequest, provider: nextProvider, reason: "create", metadata: created?.metadata ?? metadata } });
+    const injected = Object.keys(opened?.mcpServers ?? {});
+    assert.deepEqual(injected, revisionChanges ? ["github"] : []);
+
+    await act(async () => releasePreview());
+    await view.waitFor(() => Boolean(view.findByTestId("session-mcp-switch-srv-1")));
+    assert.equal(view.findByTestId("session-mcp-switch-srv-1").props.accessibilityState.checked, injected.includes("github"));
+    assert.equal(view.hasText(revisionChanges ? "sessionCountWillInject count=1" : "0/1"), true);
+    assert.equal(view.hasText("sessionLoading"), false);
+  });
+}
+
+test("draft preview follows Provider defaults, matches actual injection and preserves the baseline when edited", async (t) => {
+  const light = { id: "prf-light", name: "Coding Light", disabled: ["srv-2", "srv-2", "srv-deleted"] };
+  const readOnly = { id: "prf-read", name: "Read-only", disabled: ["srv-1"] };
   const servers = [
     { id: "srv-1", name: "github", enabled: true, config: { type: "stdio", command: "npx" } },
     { id: "srv-2", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "srv-3", name: "linear", enabled: true, config: { type: "stdio", command: "npx" } },
   ];
-  const profiles = [{ id: "prf-1", name: "Coding Light", disabled: ["srv-2"] }];
-  state.rpcImpl = makeDraftPreviewRpc([
-    { id: "srv-1", name: "github", kind: "static" },
-    { id: "srv-2", name: "notion", kind: "static" },
-  ]);
+  state.settings = makeReadySettings(t, {
+    servers, profiles: [light, readOnly], providers: ["basic", "coding", "review"],
+    providerProfileDefaults: { basic: "deleted", coding: light.id, review: readOnly.id },
+  });
+  const { home } = await oauthHome(t);
+  const app = startPlugin(home, async () => state.settings);
+  t.after(app.cleanup);
+  state.rpcImpl = (input) => app.rpc(sessionMcpRpc, input);
+  state.formatLocale = "zh-CN";
+  state.composer.context = "draft";
+  state.composer.agent.provider = "basic";
+  state.composer.agent.metadata = { mcpSwitchboardTag: "draft-default-tag" };
+  const setMetadata = t.mock.fn(async (patch) => {
+    state.composer.agent.metadata = { ...state.composer.agent.metadata, ...patch };
+  });
+  state.composer.setMetadata = setMetadata;
 
-  // 1) No bindings configured -> notice hidden
-  state.settings = makeReadySettings(t, { servers, profiles });
   const view = mount(t);
   await view.render();
-  await view.waitFor(() => view.hasText("2"));
+  await view.waitFor(() => view.hasText("3"));
   await view.press("session-mcp-chip");
   await view.waitFor(() => Boolean(view.findByTestId("session-mcp-profile-bar")));
-  assert.equal(Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")), false);
+  assert.equal(view.findByTestId("session-mcp-profile-all-on")?.props.accessibilityState.selected, true);
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-default-source")), false);
+  await view.press("session-mcp-profile-all-on");
+  assert.equal(setMetadata.mock.callCount(), 0);
 
-  // 2) Only claude has a default and no agent bindings -> codex draft does NOT show notice
-  state.settings = makeReadySettings(t, {
-    servers,
-    profiles,
-    providerProfileDefaults: { claude: "prf-1" },
-  });
-  await view.render();
-  assert.equal(Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")), false);
+  async function assertInjectionMatchesDraft(expected) {
+    const provider = state.composer.agent.provider;
+    const metadata = state.composer.agent.metadata;
+    const created = await app.create({ request: { config: { cwd: "/tmp", provider }, workspaceId: null, metadata } });
+    const opened = await app.hook({ request: { ...baseRequest, provider, reason: "create", metadata: created?.metadata ?? metadata } });
+    const on = servers.filter(({ id }) => view.findByTestId("session-mcp-switch-" + id)?.props.accessibilityState.checked)
+      .map(({ name }) => name);
+    assert.deepEqual(on, expected);
+    assert.deepEqual(Object.keys(opened?.mcpServers ?? {}), on);
+  }
+  await assertInjectionMatchesDraft(["github", "notion", "linear"]);
 
-  // 3) Switching draft to claude (which has a default) -> notice shown
-  state.composer.agent.provider = "claude";
+  state.composer.agent.provider = "coding";
   await view.render();
-  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")));
+  await view.waitFor(() => view.hasText("按 coding 默认套用"));
+  assert.equal(view.findByTestId("session-mcp-profile-prf-light")?.props.accessibilityState.selected, true);
+  assert.equal(view.hasText("2/3"), true);
+  const texts = view.allTexts();
+  const missingPosition = texts.indexOf("此 Profile 包含 1 个已删除的服务器，已自动忽略。");
+  assert.ok(missingPosition > texts.indexOf("按 coding 默认套用"));
+  await view.press("session-mcp-profile-prf-light");
+  assert.equal(setMetadata.mock.callCount(), 0);
+  await assertInjectionMatchesDraft(["github", "linear"]);
 
-  // 4) Switching back to codex with an agentConfigBinding present -> notice shown
-  state.composer.agent.provider = "codex";
-  state.settings = makeReadySettings(t, {
-    servers,
-    profiles,
-    agentConfigBindings: { "ag-dev": "prf-1" },
-  });
+  state.composer.agent.provider = "review";
+  state.formatLocale = "en";
   await view.render();
-  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")));
+  await view.waitFor(() => view.hasText("Using review default"));
+  assert.equal(view.findByTestId("session-mcp-profile-prf-read")?.props.accessibilityState.selected, true);
+  await assertInjectionMatchesDraft(["notion", "linear"]);
 
-  // 5) User toggles a switch -> manual override takes over, notice disappears immediately
-  await view.press("session-mcp-switch-srv-2");
+  state.composer.agent.provider = "coding";
+  state.formatLocale = "zh-CN";
   await view.render();
-  assert.equal(Boolean(view.findByTestId("session-mcp-draft-auto-apply-notice")), false);
+  await view.waitFor(() => view.hasText("按 coding 默认套用"));
+  await view.press("session-mcp-switch-srv-3");
+  assert.deepEqual(setMetadata.mock.calls[0].arguments, [{ mcpSwitchboardDisabled: ["srv-2", "srv-3"] }]);
+  assert.equal(view.hasText("更新「Coding Light」"), true);
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-default-source")), false);
+  await assertInjectionMatchesDraft(["github"]);
+
+  state.composer.agent.provider = "review";
+  await view.render();
+  await view.waitFor(() => view.findByTestId("session-mcp-switch-srv-1")?.props.accessibilityState.checked === true);
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-default-source")), false);
+  await assertInjectionMatchesDraft(["github"]);
+
+  await view.press("session-mcp-profile-all-on");
+  assert.deepEqual(setMetadata.mock.calls[1].arguments, [{ mcpSwitchboardDisabled: [] }]);
+  await view.press("session-mcp-profile-all-on");
+  assert.equal(setMetadata.mock.callCount(), 2);
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-default-source")), false);
+  await assertInjectionMatchesDraft(["github", "notion", "linear"]);
+
+  await view.press("session-mcp-profile-prf-light");
+  assert.deepEqual(setMetadata.mock.calls[2].arguments, [{ mcpSwitchboardDisabled: ["srv-2"] }]);
+  await view.press("session-mcp-profile-prf-light");
+  assert.equal(setMetadata.mock.callCount(), 3);
+  assert.equal(Boolean(view.findByTestId("session-mcp-draft-default-source")), false);
+  await assertInjectionMatchesDraft(["github", "linear"]);
 });
 
-test("running session card shows auto-applied profile source for agentConfig and providerDefault, and hides it when absent", async (t) => {
+test("running session card shows the Provider default source in both languages and hides it when absent or disabled", async (t) => {
   setupRunningAgent({ id: "agent-auto-1", provider: "codex", cwd: "/repo", tag: "tag-auto-1" });
-
-  const makeRecord = (profileSource) => ({
+  const source = { kind: "providerDefault", profileName: "Coding Light" };
+  const makeRecord = (profileSource, reason) => ({
     record: {
       provider: "codex",
       openedAt: 1000,
@@ -2658,41 +2756,29 @@ test("running session card shows auto-applied profile source for agentConfig and
         { id: "srv-2", name: "notion", kind: "static", status: "skipped", reason: "sessionDisabled" },
       ],
       ...(profileSource ? { profileSource } : {}),
+      ...(reason ? { reason } : {}),
     },
     preview: null,
     native: { entries: [], unreadable: [] },
     changedSinceOpen: false,
   });
 
-  // 1) agentConfig source
-  state.rpcImpl = async () => makeRecord({
-    kind: "agentConfig",
-    agentConfigName: "Reviewer Agent",
-    profileName: "Read-only",
-  });
+  state.formatLocale = "en";
+  state.rpcImpl = async () => makeRecord(source);
   const view = mount(t);
   await view.render();
   await view.waitFor(() => view.hasText("1"));
   await view.press("session-mcp-chip");
-  await view.waitFor(() => Boolean(view.findByTestId("session-mcp-running-profile-source")));
-  assert.equal(
-    view.hasText("sessionRunningAutoApplyAgent profile=Read-only agent=Reviewer Agent"),
-    true,
-  );
+  await view.waitFor(() => view.hasText('Auto-applied "Coding Light" · from codex default'));
 
-  // 2) providerDefault source
-  state.rpcImpl = async () => makeRecord({
-    kind: "providerDefault",
-    profileName: "Coding Light",
-  });
-  await view.press("session-mcp-chip"); // close
-  await view.press("session-mcp-chip"); // reopen triggers refresh
-  await view.waitFor(() => view.hasText("sessionRunningAutoApplyProvider profile=Coding Light provider=codex"));
+  state.formatLocale = "zh-CN";
+  await view.render();
+  assert.equal(view.hasText("已自动套用「Coding Light」· 来自 codex 默认"), true);
 
-  // 3) No profileSource (manual or none) -> strip hidden
-  state.rpcImpl = async () => makeRecord(undefined);
-  await view.press("session-mcp-chip");
-  await view.press("session-mcp-chip");
-  await view.waitFor(() => !view.findByTestId("session-mcp-running-profile-source"));
-  assert.equal(Boolean(view.findByTestId("session-mcp-running-profile-source")), false);
+  for (const args of [[undefined], [source, "providerDisabled"]]) {
+    state.rpcImpl = async () => makeRecord(...args);
+    await view.press("session-mcp-chip");
+    await view.press("session-mcp-chip");
+    await view.waitFor(() => !view.findByTestId("session-mcp-running-profile-source"));
+  }
 });

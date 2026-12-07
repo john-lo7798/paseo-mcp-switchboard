@@ -41,7 +41,6 @@ test("failed background settings reads retain open editor input and save against
       servers: [{ id, name: "typed-name", enabled: true, config: { type: "stdio", command: "npx" } }],
       providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"],
       profiles: [],
-      agentConfigBindings: {},
       providerProfileDefaults: {},
     },
     "newer",
@@ -62,7 +61,7 @@ test("saving succeeds immediately and names the native config sources the RPC co
   await screen.toggleClaudeOff();
   assert.equal(screen.save.mock.callCount(), 1);
   assert.deepEqual(screen.save.mock.calls[0]?.arguments, [
-    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {} },
+    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [], providerProfileDefaults: {} },
     "initial",
   ]);
   await screen.waitForText("nativeSourcesUnreadable ~/.claude.json");
@@ -82,7 +81,7 @@ test("saving unlocks controls and refreshes OAuth before a delayed native confli
   await screen.toggleClaudeOff();
   try {
     assert.equal(screen.save.mock.callCount(), 1);
-    assert.equal(screen.find("SettingsSwitch", { label: "claude" }).props.disabled, false);
+    assert.equal(screen.find("Pressable", { testID: "provider-switch-claude" }).props.disabled, false);
     assert.deepEqual(toasts.slice(beforeToasts), ["saved"]);
     assert.equal(oauthReads, beforeReads + 1);
     assert.equal(Boolean(screen.text("nativeSourcesUnreadable ~/.codex/config.toml")), false);
@@ -349,7 +348,7 @@ test("deleting a server via the overflow menu requires confirmation before savin
   await screen.press("remove");
   assert.equal(screen.save.mock.callCount(), 1);
   assert.deepEqual(screen.save.mock.calls[0].arguments, [
-    { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {} },
+    { servers: [], providers: ["claude", "codex", "antigravity", "better-paseo-antigravity"], profiles: [], providerProfileDefaults: {} },
     "rev-1",
   ]);
   assert.equal(Boolean(screen.text("removeConfirmBody")), false);
@@ -395,7 +394,7 @@ test("controls that trigger saves are disabled and concurrent saves are blocked 
   const entry = { id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx" } };
   await screen.render(screen.ready("rev-1", { servers: [entry] }));
 
-  await screen.press("manageProviders");
+  await screen.press("addCustomProvider");
   await act(async () => screen.find("TextInput", { accessibilityLabel: "providerId" }).props.onChangeText("custom-cli"));
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
 
@@ -403,25 +402,23 @@ test("controls that trigger saves are disabled and concurrent saves are blocked 
     screen.find("SettingsSwitch", { label: "local" }).props.onValueChange(false);
   });
   assert.equal(screen.find("SettingsSwitch", { label: "local" }).props.disabled, true);
-  assert.equal(screen.find("SettingsSwitch", { label: "claude" }).props.disabled, true);
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-claude" }).props.disabled, true);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addServer" }).props.disabled, true);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "importJson" }).props.disabled, true);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "editNamed" }).props.disabled, true);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "moreActionsNamed" }).props.disabled, true);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "manageProviders" }).props.disabled, true);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, true);
 
   await act(async () => {
-    screen.find("SettingsSwitch", { label: "claude" }).props.onValueChange(false);
+    screen.find("Pressable", { testID: "provider-switch-claude" }).props.onPress();
     screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.onPress();
   });
   assert.equal(screen.save.mock.callCount(), 1);
 
   await act(async () => resolveSave(true));
   assert.equal(screen.find("SettingsSwitch", { label: "local" }).props.disabled, false);
-  assert.equal(screen.find("SettingsSwitch", { label: "claude" }).props.disabled, false);
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-claude" }).props.disabled, false);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addServer" }).props.disabled, false);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "manageProviders" }).props.disabled, false);
   assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
 });
 
@@ -458,13 +455,13 @@ test("import JSON saves immediately with distinct IDs and keeps input on failure
   ]);
 });
 
-test("adding and removing a custom provider inside the Manage Providers modal saves immediately and clears input only on success", async (t) => {
+test("adding and removing a custom provider in settings saves immediately and closes the form only on success", async (t) => {
   let allowSave = false;
   const screen = mountScreen(t, { saveImpl: async () => allowSave });
   await screen.render(screen.ready("rev-1"));
   assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "providerId" })), false);
 
-  await screen.press("manageProviders");
+  await screen.press("addCustomProvider");
   await act(async () => screen.find("TextInput", { accessibilityLabel: "providerId" }).props.onChangeText("custom-cli"));
   await screen.press("addProvider");
   assert.equal(screen.save.mock.callCount(), 1);
@@ -473,14 +470,32 @@ test("adding and removing a custom provider inside the Manage Providers modal sa
   allowSave = true;
   await screen.press("addProvider");
   assert.equal(screen.save.mock.callCount(), 2);
-  assert.equal(screen.find("TextInput", { accessibilityLabel: "providerId" }).props.value, "");
+  assert.equal(Boolean(screen.find("TextInput", { accessibilityLabel: "providerId" })), false);
   const [withCustom] = screen.save.mock.calls[1].arguments;
   assert.ok(withCustom.providers.includes("custom-cli"));
 
-  await screen.render(screen.ready("rev-2", withCustom));
-  await screen.press("removeNamed");
-  assert.equal(screen.save.mock.callCount(), 3);
-  assert.equal(screen.save.mock.calls[2].arguments[0].providers.includes("custom-cli"), false);
+  await screen.render(screen.ready("rev-2", {
+    ...withCustom,
+    profiles: [{ id: "prf-1", name: "Light", disabled: [] }],
+    providerProfileDefaults: { "custom-cli": "prf-1", codex: "prf-1" },
+  }));
+  assert.equal(Boolean(screen.text("providerCustomBadge")), true);
+  await screen.pressTestId("provider-switch-custom-cli");
+  const [turnedOff] = screen.save.mock.calls[2].arguments;
+  assert.equal(turnedOff.providers.includes("custom-cli"), false);
+  assert.deepEqual(turnedOff.customProviders, ["custom-cli"]);
+  assert.deepEqual(turnedOff.providerProfileDefaults, { "custom-cli": "prf-1", codex: "prf-1" });
+
+  await screen.render(screen.ready("rev-3", turnedOff));
+  assert.equal(screen.find("Pressable", { testID: "provider-default-custom-cli" }).props.disabled, true);
+  assert.equal(Boolean(screen.text("providerDefaultInactiveHint")), true);
+  const customRow = screen.find("View", { testID: "provider-row-custom-cli" });
+  const remove = customRow.findAllByType("Pressable").find(({ props }) => props.accessibilityLabel === "removeNamed");
+  await act(async () => remove.props.onPress());
+  const [removed] = screen.save.mock.calls[3].arguments;
+  assert.deepEqual(removed.customProviders, []);
+  assert.deepEqual(removed.providerProfileDefaults, { codex: "prf-1" });
+  assert.equal(removed.providers.includes("custom-cli"), false);
 });
 
 test("server list adapts card widths to 1, 2, and 3 columns based on container width", async (t) => {
@@ -535,65 +550,74 @@ test("short compact stdio consent scrolls the full body and keeps footer buttons
   assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "cancel" })), true);
 });
 
-test("provider summary lists active providers and opens a scrollable modal that saves and disables controls while saving", async (t) => {
+test("Provider picker saves immediately, closes on the current choice without saving, and locks controls while saving", async (t) => {
   let resolveSave;
   const screen = mountScreen(t, {
     compact: true,
     dimensions: { width: 375, height: 667 },
     saveImpl: () => new Promise((resolve) => { resolveSave = resolve; }),
   });
-  await screen.render(screen.ready("rev-1"));
-
-  assert.equal(Boolean(screen.find("SettingsSwitch", { label: "claude" })), false);
-  const summary = screen.find("View", { testID: "provider-summary" });
-  assert.equal(Boolean(summary), true);
-  assert.equal(Boolean(screen.find("View", { testID: "provider-summary-warning" })), false);
-  assert.equal(Boolean(screen.text("providerSummaryMany")), true);
-  assert.equal(summary.findAllByType("Text").some(({ props }) => props.children === "claude"), true);
-  assert.equal(summary.findAllByType("Text").some(({ props }) => props.children === "better-paseo-antigravity"), true);
-
-  await screen.press("manageProviders");
-  const modal = screen.find("Modal", { title: "providers" });
-  assert.equal(Boolean(modal), true);
-  const modalContent = modal.findByType("ModalContent");
-  assert.equal(modalContent.props.scrollable, false);
-  assert.equal(modalContent.props.style?.minHeight, 0);
-  const scroll = modalContent.findAllByType("ScrollView")[0];
-  assert.equal(scroll.props.keyboardShouldPersistTaps, "handled");
-  assert.equal(scroll.props.style.flexShrink, 1);
-  assert.equal(scroll.props.style.minHeight, 0);
-  assert.equal(scroll.findAllByType("Pressable").some(({ props }) => props.accessibilityLabel === "close"), false);
-  assert.equal(scroll.findAllByType("TextInput").some(({ props }) => props.accessibilityLabel === "providerId"), true);
-  await act(async () => screen.find("TextInput", { accessibilityLabel: "providerId" }).props.onChangeText("custom-cli"));
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
-  const modalClaude = modal.findAllByType("SettingsSwitch").find(({ props }) => props.label === "claude");
-  assert.equal(modalClaude.props.value, true);
-
-  await act(async () => modalClaude.props.onValueChange(false));
-  const updatedModal = screen.find("Modal", { title: "providers" });
-  const updatedModalClaude = updatedModal.findAllByType("SettingsSwitch").find(({ props }) => props.label === "claude");
-  assert.equal(updatedModalClaude.props.value, false);
-  assert.equal(updatedModalClaude.props.disabled, true);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, true);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "close" }).props.disabled, true);
-
-  await act(async () => {
-    updatedModal.findAllByType("SettingsSwitch").find(({ props }) => props.label === "codex").props.onValueChange(false);
+  const ready = screen.ready("rev-1", {
+    servers: [{ id: "srv-1", name: "notion", enabled: true, config: { type: "stdio", command: "npx" } }],
+    profiles: [{ id: "prf-1", name: "Light", disabled: ["srv-1"] }],
   });
-  assert.equal(screen.save.mock.callCount(), 1);
+  await screen.render(ready);
 
-  await act(async () => resolveSave(true));
-  assert.equal(screen.save.mock.callCount(), 1);
-  assert.equal(screen.find("Pressable", { accessibilityLabel: "addProvider" }).props.disabled, false);
+  assert.equal(Boolean(screen.find("View", { testID: "provider-summary" })), false);
+  assert.equal(Boolean(screen.find("View", { testID: "provider-summary-warning" })), false);
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-claude" }).props.accessibilityState.checked, true);
+  await screen.pressTestId("provider-default-claude");
+  assert.ok(screen.find("Modal", { title: "providerDefaultPickerTitle" }));
+  assert.equal(screen.find("ModalContent", {}).props.scrollable, false);
+  const scroll = screen.find("ScrollView", {});
+  assert.ok(scroll.props.style.maxHeight <= 267);
+  assert.equal(Boolean(screen.text("providerDefaultNoneDetail")), true);
+  assert.equal(Boolean(screen.text("profileSummaryOff")), true);
+  assert.equal(screen.find("Pressable", { testID: "provider-default-option-none" }).props.accessibilityState.selected, true);
+
+  await screen.pressTestId("provider-default-option-none");
+  assert.equal(screen.save.mock.callCount(), 0);
+  assert.equal(Boolean(screen.find("Modal", { title: "providerDefaultPickerTitle" })), false);
+
+  await screen.pressTestId("provider-default-claude");
+  await screen.pressTestId("provider-default-option-prf-1");
+  assert.equal(Boolean(screen.find("Modal", { title: "providerDefaultPickerTitle" })), false);
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-codex" }).props.disabled, true);
+  assert.equal(screen.find("Pressable", { testID: "provider-default-claude" }).props.disabled, true);
+  await screen.pressTestId("provider-switch-codex");
   assert.deepEqual(screen.save.mock.calls[0].arguments, [
-    { servers: [], providers: ["codex", "antigravity", "better-paseo-antigravity"], profiles: [], agentConfigBindings: {}, providerProfileDefaults: {} },
+    { ...ready.values, providerProfileDefaults: { claude: "prf-1" } },
     "rev-1",
   ]);
-  await screen.press("close");
-  assert.equal(Boolean(screen.find("Modal", { title: "providers" })), false);
+  assert.equal(screen.save.mock.callCount(), 1);
+  await act(async () => resolveSave(true));
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-codex" }).props.disabled, false);
 });
 
-test("selecting zero providers warns in the summary bar, modal, and Composio notice without a bottom section or card repetition", async (t) => {
+test("Provider picker closes without saving when another client removes the target", async (t) => {
+  const screen = mountScreen(t);
+  const profiles = [{ id: "prf-1", name: "Light", disabled: [] }];
+  await screen.render(screen.ready("rev-1", { providers: ["custom-cli"], customProviders: ["custom-cli"], profiles }));
+  await screen.pressTestId("provider-default-custom-cli");
+
+  await screen.render(screen.ready("rev-2", { providers: [], customProviders: [], profiles }));
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-custom-cli" })), false);
+  await screen.pressTestId("provider-default-option-prf-1");
+  assert.equal(Boolean(screen.find("Modal", { title: "providerDefaultPickerTitle" })), false);
+  assert.equal(screen.save.mock.callCount(), 0);
+
+  await screen.render(screen.ready("rev-3", { providers: ["custom-cli"], customProviders: ["custom-cli"], profiles }));
+  await screen.pressTestId("provider-default-custom-cli");
+  await screen.render(screen.ready("rev-4", { providers: [], customProviders: ["custom-cli"], profiles }));
+  await screen.pressTestId("provider-default-option-prf-1");
+  assert.equal(screen.save.mock.callCount(), 1);
+  const [saved, revision] = screen.save.mock.calls[0].arguments;
+  assert.equal(revision, "rev-4");
+  assert.deepEqual(saved.providers, []);
+  assert.deepEqual(saved.providerProfileDefaults, { "custom-cli": "prf-1" });
+});
+
+test("selecting zero providers warns above servers and in the Providers section and preserves the Composio notice", async (t) => {
   const screen = mountScreen(t);
   const entry = { id: "alpha", name: "alpha", enabled: true, config: { type: "http", url: "https://alpha.example.test/mcp" } };
   await screen.render(screen.ready("rev-1", {
@@ -604,20 +628,52 @@ test("selecting zero providers warns in the summary bar, modal, and Composio not
 
   assert.equal(Boolean(screen.find("View", { testID: "provider-summary" })), false);
   assert.equal(Boolean(screen.find("View", { testID: "provider-summary-warning" })), true);
-  assert.equal(Boolean(screen.find("View", { testID: "provider-section-warning" })), false);
-  assert.equal(Boolean(screen.find("SettingsSwitch", { label: "claude" })), false);
+  assert.equal(Boolean(screen.find("View", { testID: "provider-section-warning" })), true);
+  assert.equal(Boolean(screen.text("noProvidersTopWarning")), true);
   assert.equal(screen.findAll("Text", { children: "noProvidersWarning" }).length, 1);
   const card = screen.find("View", { testID: "server-card" });
   assert.equal(card.findAllByType("Text").some(({ props }) => props.children === "noProvidersWarning"), false);
   assert.equal(Boolean(screen.text("composioManagedNoProviders")), true);
   assert.equal(Boolean(screen.text("composioManagedEnabled")), false);
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-claude" }).props.accessibilityState.checked, false);
 
-  await screen.press("manageProviders");
-  const modal = screen.find("Modal", { title: "providers" });
-  assert.equal(modal.findAllByType("Text").some(({ props }) => props.children === "noProvidersWarning"), true);
-  const modalClaude = modal.findAllByType("SettingsSwitch").find(({ props }) => props.label === "claude");
-  await act(async () => modalClaude.props.onValueChange(true));
+  await screen.pressTestId("provider-switch-claude");
   assert.deepEqual(screen.save.mock.calls[0]?.arguments[0].providers, ["claude"]);
+});
+
+test("a dangling Provider default stays visible without any Profiles, and the picker can clear it", async (t) => {
+  const screen = mountScreen(t);
+  await screen.render(screen.ready("rev-1", { providerProfileDefaults: { claude: "deleted" } }));
+  assert.equal(Boolean(screen.text("providerDefaultDeleted")), true);
+  assert.equal(Boolean(screen.text("providerDefaultDeletedHint")), true);
+  assert.equal(Boolean(screen.find("Pressable", { testID: "provider-default-codex" })), false);
+  await screen.pressTestId("provider-default-claude");
+  assert.equal(screen.findAll("Text", { children: "providerDefaultDeletedHint" }).length, 2);
+  assert.equal(screen.find("Pressable", { testID: "provider-default-option-none" }).props.accessibilityState.selected, false);
+  await screen.pressTestId("provider-default-option-none");
+  assert.deepEqual(screen.save.mock.calls[0]?.arguments[0].providerProfileDefaults, {});
+});
+
+test("deleting a Profile warns about its Provider defaults and clears only those defaults in the same save", async (t) => {
+  const screen = mountScreen(t);
+  const removed = { id: "prf-1", name: "Light", disabled: ["srv-1"] };
+  const retained = { id: "prf-2", name: "Full", disabled: [] };
+  const ready = screen.ready("rev-1", {
+    providers: ["claude", "antigravity"],
+    profiles: [removed, retained],
+    providerProfileDefaults: { claude: removed.id, codex: removed.id, antigravity: retained.id },
+  });
+  await screen.render(ready);
+  const remove = screen.findAll("Pressable", { accessibilityLabel: "removeNamed" })[0];
+  await act(async () => remove.props.onPress());
+  const modal = screen.find("Modal", {});
+  assert.equal(modal.findAllByType("Text").some(({ props }) =>
+    typeof props.children === "string" && props.children.includes("profileDeleteBindingsHintMany")), true);
+  await screen.press("remove");
+  assert.deepEqual(screen.save.mock.calls[0]?.arguments, [
+    { ...ready.values, profiles: [retained], providerProfileDefaults: { antigravity: retained.id } },
+    "rev-1",
+  ]);
 });
 
 test("server card status row displays probe failure reason and multi-tool success telemetry", async (t) => {
@@ -707,25 +763,30 @@ test("overflow menu renders full-width icon rows with dividers for disconnect, d
   assert.equal(rows[2].props.style({ pressed: false }).borderTopWidth, 1);
 });
 
-test("provider summary matches provider list order and stacks cleanly without overlap in compact layout", async (t) => {
+test("compact Providers are in known-first order and hide only the inactive pickers with no default", async (t) => {
   const screen = mountScreen(t, { compact: true, dimensions: { width: 390, height: 844 } });
   await screen.render(screen.ready("rev-1", {
-    providers: ["better-paseo-antigravity", "claude"],
+    providers: ["custom-cli", "claude"],
+    profiles: [{ id: "prf-1", name: "Light", disabled: [] }],
+    providerProfileDefaults: { antigravity: "prf-1" },
   }));
-
-  const summary = screen.find("View", { testID: "provider-summary" });
-  assert.equal(summary.props.style.flexDirection, "column");
-  const chipsContainer = screen.find("View", { testID: "provider-summary-chips" });
-  assert.equal(chipsContainer.props.style.flexWrap, "wrap");
-  assert.equal(chipsContainer.props.style.width, "100%");
-  const chipLabels = chipsContainer.findAllByType("Text").map(({ props }) => props.children);
-  assert.deepEqual(chipLabels, ["claude", "better-paseo-antigravity"]);
+  const rows = screen.findAll("View").filter(({ props }) => props.testID?.startsWith("provider-row-"));
+  assert.deepEqual(rows.map(({ props }) => props.testID), [
+    "provider-row-claude", "provider-row-codex", "provider-row-antigravity",
+    "provider-row-better-paseo-antigravity", "provider-row-custom-cli",
+  ]);
+  assert.equal(Boolean(screen.find("Pressable", { testID: "provider-default-codex" })), false);
+  assert.equal(Boolean(screen.text("providerInjectionOff")), true);
+  assert.equal(screen.find("Pressable", { testID: "provider-default-antigravity" }).props.disabled, true);
+  assert.equal(screen.find("Pressable", { testID: "provider-default-claude" }).props.style({}).minHeight, 38);
 });
 
 test("settings screen shows empty state when no profiles exist", async (t) => {
   const screen = mountScreen(t);
   await screen.render(screen.ready("rev-1", { servers: [], profiles: [] }));
   assert.equal(Boolean(screen.text("profilesEmpty")), true);
+  assert.equal(Boolean(screen.text("providerNoProfilesHint")), true);
+  assert.equal(Boolean(screen.find("Pressable", { testID: "provider-default-claude" })), false);
 });
 
 test("settings screen lists profiles, flags deleted servers, and renames via SDK Modal with validation and conflict detection", async (t) => {
@@ -1022,6 +1083,8 @@ test("settings screen creates a profile from empty and populated states with val
   // Empty profiles state still shows New profile button alongside profilesEmpty text
   await screen.render(screen.ready("rev-1", { servers, composio, profiles: [] }));
   assert.equal(Boolean(screen.text("profilesEmpty")), true);
+  assert.equal(Boolean(screen.text("providerNoProfilesHint")), true);
+  assert.equal(Boolean(screen.find("Pressable", { testID: "provider-default-claude" })), false);
   assert.equal(Boolean(screen.find("Pressable", { accessibilityLabel: "createProfile" })), true);
 
   await screen.press("createProfile");
@@ -1268,10 +1331,10 @@ test("regression: desktop web modals enable scrollable to size to content while 
     const screen = mountScreen(t, { compact, platform });
     await screen.render(screen.ready("rev-1", { servers, profiles }));
 
-    // Manage providers modal
-    await screen.press("manageProviders");
+    // Provider default picker
+    await screen.pressTestId("provider-default-claude");
     assert.equal(screen.find("ModalContent", {})?.props.scrollable, expectedScrollable);
-    await screen.press("close");
+    await screen.press("cancel");
 
     // Probe consent modal
     await act(async () => screen.findAll("Pressable", { accessibilityLabel: "probeNamed" })[0].props.onPress());

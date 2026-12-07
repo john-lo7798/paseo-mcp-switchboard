@@ -1,12 +1,16 @@
 import { useAgent, useAgents, useComposer, useRpc } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { z } from "zod";
-import { parseSessionDisabled, SESSION_DISABLED_KEY, sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
+import { parseSessionDisabled, SESSION_DISABLED_KEY, SESSION_TAG_KEY, sessionMcpRpc } from "../shared/session-mcp-contracts.ts";
 
 export type SessionMcpOutput = z.output<typeof sessionMcpRpc.output>;
 export type DisplayMode = "exact" | "estimated" | "draft" | "unknownProvider";
 
-const TAG_KEY = "mcpSwitchboardTag";
+type PreviewRead = {
+  draftKey: string | null;
+  data: SessionMcpOutput | null;
+  status: "loading" | "ready" | "error";
+};
 
 function createSessionTag() {
   return `sb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -16,7 +20,7 @@ function isActiveAgentStatus(status: string | undefined) {
   return status === "idle" || status === "running" || status === "error";
 }
 
-export function useSessionMcp({ hostId }: { hostId: string }) {
+export function useSessionMcp({ hostId, settingsRevision }: { hostId: string; settingsRevision?: string }) {
   const composer = useComposer();
   const readSessionMcp = useRpc(sessionMcpRpc);
 
@@ -26,8 +30,8 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
   // 如果按 host + context 共享，会把同一主机上多个不同会话的数据串在一起，因此绝不能那样做。
   // 同一个 composer 的两个实例若在极端并发下都写了 tag，metadata 以后写入的为准，回写后两个实例通过
   // existingTag ?? generatedTag 自动收敛到同一个 tag。
-  const existingTag = typeof composer.agent.metadata[TAG_KEY] === "string" && composer.agent.metadata[TAG_KEY].length > 0
-    ? composer.agent.metadata[TAG_KEY]
+  const existingTag = typeof composer.agent.metadata[SESSION_TAG_KEY] === "string" && composer.agent.metadata[SESSION_TAG_KEY].length > 0
+    ? composer.agent.metadata[SESSION_TAG_KEY]
     : undefined;
   const [generatedTag] = useState(createSessionTag);
   const [tagWriteFailed, setTagWriteFailed] = useState(false);
@@ -47,7 +51,7 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
     }
     if (writeAttemptedRef.current) return;
     writeAttemptedRef.current = true;
-    void Promise.resolve(composer.setMetadata({ [TAG_KEY]: generatedTag })).then(
+    void Promise.resolve(composer.setMetadata({ [SESSION_TAG_KEY]: generatedTag })).then(
       () => {
         if (mountedRef.current) setTagWriteFailed(false);
       },
@@ -59,7 +63,7 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
 
   const matches = useAgents({
     hosts: [hostId],
-    where: (agent) => agent.metadata[TAG_KEY] === tag,
+    where: (agent) => agent.metadata[SESSION_TAG_KEY] === tag,
   });
   const matchedRef = matches.length === 1 ? matches[0] : undefined;
   const matchedAgent = useAgent(matchedRef ?? "");
@@ -70,10 +74,10 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
   const isRunningSession = Boolean(agentId) || composer.context === "agent";
   const awaitingAgentId = composer.context === "agent" && !agentId;
 
-  const rawMetadataDisabled = composer.agent.metadata[SESSION_DISABLED_KEY]
-    ?? matchedAgent?.metadata[SESSION_DISABLED_KEY];
+  const hasComposerDisabled = Object.hasOwn(composer.agent.metadata, SESSION_DISABLED_KEY);
+  const rawMetadataDisabled = hasComposerDisabled ? composer.agent.metadata[SESSION_DISABLED_KEY] : matchedAgent?.metadata[SESSION_DISABLED_KEY];
   const metadataDisabled = useMemo(() => parseSessionDisabled(rawMetadataDisabled), [rawMetadataDisabled]);
-  const metadataDisabledKey = metadataDisabled.join(",");
+  const metadataDisabledKey = hasComposerDisabled ? metadataDisabled.join(",") : undefined;
 
   const [pendingDisabled, setPendingDisabled] = useState<string[] | null>(null);
   const [metadataLocked, setMetadataLocked] = useState(false);
@@ -86,14 +90,15 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
     }
   }, [metadataDisabledKey]);
 
-  const [data, setData] = useState<SessionMcpOutput | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const draftKey = isRunningSession ? null : JSON.stringify([hostId, composer.context, provider, settingsRevision]);
+  const [read, setRead] = useState<PreviewRead | null>(null);
+  // Provider 或设置变了，这次渲染就停用旧快照。刷新 effect 会在渲染之后启动。
+  const currentRead = read?.draftKey === draftKey ? read : null;
 
   useEffect(() => {
     setPendingDisabled(null);
     setMetadataLocked(false);
-    setData(null);
+    setRead(null);
   }, [composer.context]);
 
   useEffect(() => {
@@ -101,7 +106,7 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
   }, [agentId]);
 
   const sessionDisabled = isRunningSession ? metadataDisabled : (pendingDisabled ?? metadataDisabled);
-  const hasManualDisabled = !isRunningSession && (pendingDisabled !== null || rawMetadataDisabled !== undefined);
+  const hasManualDisabled = !isRunningSession && (pendingDisabled !== null || hasComposerDisabled);
   const sessionDisabledKey = sessionDisabled.join(",");
 
   const readRef = useRef(readSessionMcp);
@@ -112,18 +117,14 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
   const refresh = useCallback(() => {
     const seq = ++requestSeqRef.current;
     if (awaitingAgentId) {
-      setData(null);
-      if (tagWriteFailed && !existingTag) {
-        setError(true);
-        setLoading(false);
-      } else {
-        setError(false);
-        setLoading(true);
-      }
+      setRead(null);
       return;
     }
-    setLoading(true);
-    setError(false);
+    setRead((previous) => ({
+      draftKey,
+      data: previous?.draftKey === draftKey ? previous.data : null,
+      status: "loading",
+    }));
     const disabledList = sessionDisabledKey ? sessionDisabledKey.split(",") : [];
     const input = {
       ...(agentId ? { agentId } : {}),
@@ -134,32 +135,24 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
     void Promise.resolve(readRef.current(input)).then(
       (result) => {
         if (!mountedRef.current || requestSeqRef.current !== seq) return;
-        setData(result);
-        setLoading(false);
+        setRead({ draftKey, data: result, status: "ready" });
       },
       () => {
         if (!mountedRef.current || requestSeqRef.current !== seq) return;
-        setError(true);
-        setLoading(false);
+        setRead((previous) => ({ draftKey, data: previous?.data ?? null, status: "error" }));
       },
     );
-  }, [awaitingAgentId, tagWriteFailed, existingTag, agentId, provider, cwd, sessionDisabledKey]);
+  }, [awaitingAgentId, agentId, provider, cwd, draftKey, sessionDisabledKey]);
 
   const retry = useCallback(() => {
     if (awaitingAgentId && tagWriteFailed && !existingTag) {
       setTagWriteFailed(false);
-      setError(false);
-      setLoading(true);
-      void Promise.resolve(composer.setMetadata({ [TAG_KEY]: generatedTag })).then(
+      void Promise.resolve(composer.setMetadata({ [SESSION_TAG_KEY]: generatedTag })).then(
         () => {
           if (mountedRef.current) setTagWriteFailed(false);
         },
         () => {
-          if (mountedRef.current) {
-            setTagWriteFailed(true);
-            setError(true);
-            setLoading(false);
-          }
+          if (mountedRef.current) setTagWriteFailed(true);
         },
       );
       return;
@@ -206,9 +199,9 @@ export function useSessionMcp({ hostId }: { hostId: string }) {
   }, []);
 
   return {
-    data: awaitingAgentId ? null : data,
-    loading: awaitingAgentId ? !(tagWriteFailed && !existingTag) : loading,
-    error,
+    data: awaitingAgentId ? null : currentRead?.data ?? null,
+    loading: awaitingAgentId ? !(tagWriteFailed && !existingTag) : !currentRead || currentRead.status === "loading",
+    error: awaitingAgentId ? tagWriteFailed && !existingTag : currentRead?.status === "error",
     refresh,
     retry,
     provider,

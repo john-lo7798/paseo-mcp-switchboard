@@ -20,12 +20,28 @@ test("v1 migration copies names to IDs without mutating the original settings an
   const migrated = await migrate(values, version);
   assert.deepEqual(schema.parse(migrated), {
     ...original, servers: original.servers.map((entry: { name: string }) => ({ ...entry, id: entry.name })), profiles: [],
-    agentConfigBindings: {}, providerProfileDefaults: {},
+    providerProfileDefaults: {},
   });
   assert.deepEqual(await migrate(migrated, version), migrated);
   assert.deepEqual(await migrate(migrated, 2), migrated);
   assert.deepEqual(await migrate(values, version), migrated);
   assert.deepEqual(values, original);
+});
+
+test("v0.9 settings can be opened at version 2 and saved without Agent config bindings", async () => {
+  const old = {
+    providers: ["codex"], servers: [],
+    profiles: [{ id: "p1", name: "Light", disabled: [] }],
+    agentConfigBindings: { review: "p1" },
+    providerProfileDefaults: { codex: "p1" },
+  };
+  assert.equal(switchboardSettings.version, 2);
+  const opened = schema.parse(await migrate(JSON.parse(JSON.stringify(old)), 2));
+  assert.equal(Object.hasOwn(opened, "agentConfigBindings"), false);
+  const saved = JSON.parse(JSON.stringify(schema.parse(opened)));
+  assert.deepEqual(saved.profiles, old.profiles);
+  assert.deepEqual(saved.providerProfileDefaults, old.providerProfileDefaults);
+  assert.equal(Object.hasOwn(saved, "agentConfigBindings"), false);
 });
 
 test("v1 migration leaves malformed settings visible to validation", async () => {

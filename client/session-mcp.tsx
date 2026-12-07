@@ -3,15 +3,15 @@ import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View } from "react-native";
 import { COMPOSIO_SERVER_ID, type SessionMcpEntry } from "../shared/session-mcp-contracts.ts";
-import { type Profile, switchboardSettings } from "../shared/switchboard.ts";
+import { findProviderDefaultProfile, type Profile, switchboardSettings } from "../shared/switchboard.ts";
 import { messages } from "./messages";
 import {
   buildProfileDisabledForDraftUpdate,
+  cleanProviderProfileDefaults,
   countMissingServers,
   createProfileId,
   effectiveProfileDisabled,
   findMatchedProfile,
-  hasActiveAutoApplyBindings,
   profileSnapshot,
   sameIdSet,
   validateProfileName,
@@ -51,7 +51,7 @@ export function SessionMcpComposerItem({
     metadataLocked,
     setSessionDisabled,
     clearMetadataLocked,
-  } = useSessionMcp({ hostId: host.id });
+  } = useSessionMcp({ hostId: host.id, settingsRevision: settings.status === "ready" ? settings.revision : undefined });
 
   const [open, setOpen] = useState(false);
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
@@ -100,7 +100,6 @@ export function SessionMcpComposerItem({
   const effectiveProvider = mode === "draft"
     ? (provider ?? preview?.provider)
     : (record?.provider ?? preview?.provider ?? provider);
-  const staleDraftPreview = mode === "draft" && Boolean(provider && preview && preview.provider !== provider);
 
   const settingsReady = settings.status === "ready";
   const profiles = settingsReady ? settings.values.profiles : [];
@@ -109,9 +108,10 @@ export function SessionMcpComposerItem({
     ? !settings.values.providers.includes(effectiveProvider)
     : activeSnapshot?.reason === "providerDisabled";
   const botSession = activeSnapshot?.reason === "botSession";
-  const editable = mode === "draft" && settingsReady && !staleDraftPreview && !providerDisabled && !settingsUnavailable && !botSession;
-  const showDraftAutoApplyNotice = editable && !hasManualDisabled && hasActiveAutoApplyBindings(settings.values, effectiveProvider);
-  const runningProfileSource = mode === "exact" && !botSession ? (record?.profileSource ?? null) : null;
+  const editable = mode === "draft" && settingsReady && !providerDisabled && !settingsUnavailable && !botSession;
+  const defaultProfile = editable && !hasManualDisabled
+    ? findProviderDefaultProfile(settings.values, effectiveProvider) : undefined;
+  const runningProfileSource = mode === "exact" && !botSession && !providerDisabled ? (record?.profileSource ?? null) : null;
 
   const rawEntries = activeSnapshot?.entries ?? [];
   const existingServerIds = useMemo(() => {
@@ -133,7 +133,11 @@ export function SessionMcpComposerItem({
     return ids;
   }, [editable, settingsReady, settingsReady ? settings.values : null]);
 
-  const sessionDisabledSet = useMemo(() => new Set(sessionDisabled), [sessionDisabled]);
+  const effectiveDisabled = useMemo(
+    () => defaultProfile ? effectiveProfileDisabled(defaultProfile, existingServerIds) : sessionDisabled,
+    [defaultProfile, existingServerIds, sessionDisabled],
+  );
+  const sessionDisabledSet = useMemo(() => new Set(effectiveDisabled), [effectiveDisabled]);
   const projectedEntries = useMemo(() => {
     if (mode === "draft" && providerDisabled) {
       return rawEntries.map((entry): SessionMcpEntry => ({
@@ -168,8 +172,8 @@ export function SessionMcpComposerItem({
   const injectedCount = entries.filter((entry) => entry.status === "injected").length;
   const skippedCount = entries.length - injectedCount;
   const currentDisabled = useMemo(
-    () => sessionDisabled.filter((id) => toggleableIds.has(id)),
-    [sessionDisabled, toggleableIds],
+    () => effectiveDisabled.filter((id) => toggleableIds.has(id)),
+    [effectiveDisabled, toggleableIds],
   );
   const sessionDisabledCount = editable
     ? currentDisabled.length
@@ -182,8 +186,8 @@ export function SessionMcpComposerItem({
   const hasDraftExclusions = mode === "draft" && !providerDisabled && !settingsUnavailable && !botSession && sessionDisabledCount > 0 && toggleableTotal > 0;
 
   const matchedProfile = useMemo(
-    () => editable ? findMatchedProfile(currentDisabled, profiles, toggleableIds, selectedProfileId) : null,
-    [editable, currentDisabled, profiles, toggleableIds, selectedProfileId],
+    () => editable ? defaultProfile ?? findMatchedProfile(currentDisabled, profiles, toggleableIds, selectedProfileId) : null,
+    [editable, defaultProfile, currentDisabled, profiles, toggleableIds, selectedProfileId],
   );
   const matchedProfileMissingCount = matchedProfile ? countMissingServers(matchedProfile, existingServerIds) : 0;
   const matchedProfileAllMissing = Boolean(
@@ -208,22 +212,22 @@ export function SessionMcpComposerItem({
     if (!editable || metadataLocked) return;
     setSelectedProfileId(null);
     const nextDisabled = enabled
-      ? sessionDisabled.filter((item) => item !== id)
-      : sessionDisabled.includes(id)
-        ? sessionDisabled
-        : [...sessionDisabled, id];
-    void setSessionDisabled(nextDisabled);
-  }, [editable, metadataLocked, sessionDisabled, setSessionDisabled]);
+      ? effectiveDisabled.filter((item) => item !== id)
+      : [...effectiveDisabled, id];
+    void setSessionDisabled(nextDisabled).then((ok) => {
+      if (ok && defaultProfile) setAppliedProfileSnapshot({ ...defaultProfile, disabled: [...defaultProfile.disabled] });
+    });
+  }, [editable, metadataLocked, defaultProfile, effectiveDisabled, setSessionDisabled]);
 
   const handleApplyAllOn = useCallback(() => {
-    if (!editable || metadataLocked) return;
+    if (!editable || metadataLocked || (currentDisabled.length === 0 && matchedProfile === null)) return;
     setSelectedProfileId(null);
     setAppliedProfileSnapshot(null);
     void setSessionDisabled([]);
-  }, [editable, metadataLocked, setSessionDisabled]);
+  }, [editable, metadataLocked, currentDisabled.length, matchedProfile, setSessionDisabled]);
 
   const handleApplyProfile = useCallback((profile: Profile) => {
-    if (!editable || metadataLocked) return;
+    if (!editable || metadataLocked || matchedProfile?.id === profile.id) return;
     const nextDisabled = effectiveProfileDisabled(profile, existingServerIds);
     const snapshot: Profile = { id: profile.id, name: profile.name, disabled: [...profile.disabled] };
     void setSessionDisabled(nextDisabled).then((ok) => {
@@ -232,7 +236,7 @@ export function SessionMcpComposerItem({
         setAppliedProfileSnapshot(snapshot);
       }
     });
-  }, [editable, metadataLocked, existingServerIds, setSessionDisabled]);
+  }, [editable, metadataLocked, matchedProfile, existingServerIds, setSessionDisabled]);
 
   const handleSaveProfile = useCallback(async (name: string) => {
     if (settings.status !== "ready" || savingProfileRef.current || settings.saving) {
@@ -260,7 +264,7 @@ export function SessionMcpComposerItem({
     savingProfileRef.current = true;
     setSavingProfile(true);
     try {
-      const saved = await settings.save({ ...settings.values, profiles: nextProfiles }, settings.revision);
+      const saved = await settings.save(cleanProviderProfileDefaults({ ...settings.values, profiles: nextProfiles }), settings.revision);
       if (saved) {
         setSelectedProfileId(id);
         setAppliedProfileSnapshot(created);
@@ -297,7 +301,7 @@ export function SessionMcpComposerItem({
     savingProfileRef.current = true;
     setSavingProfile(true);
     try {
-      const saved = await settings.save({ ...settings.values, profiles: nextProfiles }, settings.revision);
+      const saved = await settings.save(cleanProviderProfileDefaults({ ...settings.values, profiles: nextProfiles }), settings.revision);
       if (saved) {
         setSelectedProfileId(current.id);
         setAppliedProfileSnapshot(updated);
@@ -529,7 +533,7 @@ export function SessionMcpComposerItem({
         appliedProfileMissingCount={appliedProfileMissingCount}
         canSaveProfile={settingsReady}
         savingProfile={savingProfile || settings.saving}
-        showDraftAutoApplyNotice={showDraftAutoApplyNotice}
+        draftDefaultSourceProvider={defaultProfile ? effectiveProvider : undefined}
         runningProfileSource={runningProfileSource}
         runningProvider={effectiveProvider}
         native={data?.native ?? EMPTY_NATIVE}

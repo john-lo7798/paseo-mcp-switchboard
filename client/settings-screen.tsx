@@ -6,10 +6,10 @@ import {
   useSettings,
   useTranslation,
 } from "@getpaseo/plugin/client";
-import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Platform, Text, useWindowDimensions, View } from "react-native";
+import { Text, View } from "react-native";
 import { oauthResourceKey, oauthStatusRpc } from "../shared/oauth-contracts.ts";
 import {
   DEFAULT_PROVIDERS,
@@ -21,14 +21,15 @@ import {
   switchboardSettings,
   type SwitchboardValues,
 } from "../shared/switchboard.ts";
-import { AutoApplySection } from "./auto-apply-section";
 import { ComposioPanel } from "./composio-panel";
-import { ActionButton, Callout, ConfirmModal, Field, GRID_GAP, gridCardWidth } from "./controls";
+import { ActionButton, Callout, ConfirmModal, GRID_GAP, gridCardWidth } from "./controls";
 import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 import { messages } from "./messages";
 import { CredentialActions } from "./oauth-panel";
+import { cleanProviderProfileDefaults } from "./profiles";
 import { ProfilesSection } from "./profiles-section";
+import { ProvidersSection } from "./providers-section";
 import { ServerCard } from "./server-card";
 import { ServerEditor } from "./server-editor";
 
@@ -65,10 +66,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const [failedRevision, setFailedRevision] = useState<Snapshot["revision"] | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
-  const [providersOpen, setProvidersOpen] = useState(false);
-  const [providerId, setProviderId] = useState("");
   const [listWidth, setListWidth] = useState(0);
-  const { height: windowHeight } = useWindowDimensions();
   const ready = settings.status === "ready";
   const base = ready ? settings : dialog?.base;
   const { colors } = theme;
@@ -115,8 +113,6 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const staticNames = new Set(baseValues.servers.map(({ name }) => name));
   const serverNames = baseValues.composio ? new Set([...staticNames, baseValues.composio.name]) : staticNames;
   const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
-  const providerOptions = new Set([...known, ...providers]);
-  const activeProviders = Array.from(providerOptions).filter((provider) => providers.includes(provider));
   const nativeCheck = checkNative.data;
   const showSaveError = ready && (Boolean(settings.saveError) || failedRevision === settings.revision);
 
@@ -129,9 +125,10 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
     if (!ready || savingRef.current || settings.saving) return false;
     savingRef.current = true;
     setFailedRevision(null);
-    if (options?.optimistic) setPendingValues(nextValues);
+    const cleaned = cleanProviderProfileDefaults(nextValues);
+    if (options?.optimistic) setPendingValues(cleaned);
     try {
-      const saved = await save.mutateAsync({ values: nextValues, revision: settings.revision });
+      const saved = await save.mutateAsync({ values: cleaned, revision: settings.revision });
       if (saved) {
         toast.show(t("saved"), { variant: "success" });
         void oauth.refetch();
@@ -162,25 +159,44 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
     return commit({ ...baseValues, servers: [...baseValues.servers, ...added] });
   }
 
-  function updateProviders(provider: string, enabled: boolean) {
+  function updateProvider(provider: string, enabled: boolean) {
+    const customProviders = baseValues.customProviders ?? [];
     return commit({
       ...baseValues,
       providers: enabled ? [...baseValues.providers, provider] : baseValues.providers.filter((id) => id !== provider),
+      ...(!known.has(provider) && !customProviders.includes(provider)
+        ? { customProviders: [...customProviders, provider] }
+        : {}),
     }, { optimistic: true, toastOnError: true });
+  }
+
+  function removeCustomProvider(provider: string) {
+    const nextDefaults = { ...baseValues.providerProfileDefaults };
+    delete nextDefaults[provider];
+    return commit({
+      ...baseValues,
+      providers: baseValues.providers.filter((id) => id !== provider),
+      customProviders: baseValues.customProviders?.filter((id) => id !== provider),
+      providerProfileDefaults: nextDefaults,
+    }, { optimistic: true, toastOnError: true });
+  }
+
+  function setProviderDefault(provider: string, profileId: string | undefined) {
+    const nextDefaults = { ...baseValues.providerProfileDefaults, ...(profileId === undefined ? {} : { [provider]: profileId }) };
+    if (profileId === undefined) delete nextDefaults[provider];
+    return commit(
+      { ...baseValues, providerProfileDefaults: nextDefaults },
+      { optimistic: true, toastOnError: true },
+    );
   }
 
   function reload() {
     setFailedRevision(null);
-    setProviderId("");
     save.reset();
     checkNative.reset();
     void settings.reload();
   }
 
-  const requestedProvider = providerId.trim();
-  const providersScrollMaxHeight = layout.compact
-    ? Math.min(360, Math.max(180, Math.floor(windowHeight * 0.55)))
-    : Math.min(520, Math.max(240, Math.floor(windowHeight * 0.6)));
   const cardWidth = gridCardWidth(listWidth);
   const rowActions = {
     flexDirection: "row" as const,
@@ -200,101 +216,15 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         {noProviders ? (
           <View testID="provider-summary-warning">
             <Callout theme={theme} tone="warning" alert>
-              <View
-                style={{
-                  flexDirection: layout.compact ? "column" : "row",
-                  alignItems: layout.compact ? "flex-start" : "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 }}>
-                  <Icon name="TriangleAlert" size={15} color={colors.statusWarning} />
-                  <Text style={{ color: colors.statusWarning, fontWeight: "600", flexShrink: 1 }}>
-                    {t("noProvidersWarning")}
-                  </Text>
-                </View>
-                <ActionButton
-                  theme={theme}
-                  size="compact"
-                  label={t("manageProviders")}
-                  disabled={busy}
-                  onPress={() => setProvidersOpen(true)}
-                />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Icon name="TriangleAlert" size={15} color={colors.statusWarning} />
+                <Text style={{ color: colors.statusWarning, fontWeight: "600", flex: 1 }}>
+                  {t("noProvidersTopWarning")}
+                </Text>
               </View>
             </Callout>
           </View>
-        ) : (
-          <View
-            testID="provider-summary"
-            style={{
-              backgroundColor: colors.surface1,
-              borderColor: colors.border,
-              borderWidth: 1,
-              borderRadius: 10,
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-              flexDirection: "column",
-              gap: 10,
-              width: "100%",
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
-                <Icon name="Layers" size={14} color={colors.foregroundMuted} />
-                <Text style={{ color: colors.foregroundMuted, fontSize: 13, flexShrink: 1 }}>
-                  {t(activeProviders.length === 1 ? "providerSummaryOne" : "providerSummaryMany", { total: activeProviders.length })}
-                </Text>
-              </View>
-              {!layout.compact ? (
-                <ActionButton
-                  theme={theme}
-                  size="compact"
-                  label={t("manageProviders")}
-                  disabled={busy}
-                  onPress={() => setProvidersOpen(true)}
-                />
-              ) : null}
-            </View>
-            <View testID="provider-summary-chips" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, width: "100%" }}>
-              {activeProviders.map((provider) => (
-                <View
-                  key={provider}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 5,
-                    maxWidth: "100%",
-                    paddingHorizontal: 8,
-                    paddingVertical: 2,
-                    borderRadius: 6,
-                    backgroundColor: colors.surface2,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                  }}
-                >
-                  <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.statusSuccess, flexShrink: 0 }} />
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                    style={{ color: colors.foreground, fontSize: 12, fontFamily: "monospace", flexShrink: 1 }}
-                  >
-                    {provider}
-                  </Text>
-                </View>
-              ))}
-            </View>
-            {layout.compact ? (
-              <ActionButton
-                theme={theme}
-                size="compact"
-                label={t("manageProviders")}
-                disabled={busy}
-                onPress={() => setProvidersOpen(true)}
-              />
-            ) : null}
-          </View>
-        )}
+        ) : null}
 
         {servers.length ? (
           <View
@@ -386,20 +316,16 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         onSaveProfiles={(nextProfiles) => commit({ ...baseValues, profiles: nextProfiles })}
       />
 
-      <AutoApplySection
+      <ProvidersSection
         theme={theme}
         compact={layout.compact}
-        hostId={host.id}
         values={values}
+        knownProviders={known}
         busy={busy}
-        onSaveAgentConfigBindings={(nextBindings) => commit(
-          { ...baseValues, agentConfigBindings: nextBindings },
-          { optimistic: true, toastOnError: true },
-        )}
-        onSaveProviderProfileDefaults={(nextDefaults) => commit(
-          { ...baseValues, providerProfileDefaults: nextDefaults },
-          { optimistic: true, toastOnError: true },
-        )}
+        onToggleProvider={updateProvider}
+        onRemoveCustomProvider={removeCustomProvider}
+        onAddCustomProvider={(provider) => updateProvider(provider, true)}
+        onSetProviderDefault={setProviderDefault}
       />
 
       {ready ? <ComposioPanel theme={theme} hostId={host.id} hostLabel={host.label} compact={layout.compact}
@@ -415,79 +341,6 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         </SettingsSection>
       ) : null}
       {ready && oauthUnavailable ? <Text style={{ color: colors.statusWarning }}>{t("oauthStatusUnavailable")}</Text> : null}
-
-      {providersOpen && ready ? (
-        <Modal
-          title={t("providers")}
-          open
-          onOpenChange={(open) => { if (!open && !busy) setProvidersOpen(false); }}
-        >
-          <Modal.Content scrollable={Platform.OS === "web" && !layout.compact} style={{ flexShrink: 1, minHeight: 0 }}>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              style={{ maxHeight: providersScrollMaxHeight, flexShrink: 1, flexGrow: 0, minHeight: 0 }}
-              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
-            >
-              {noProviders ? (
-                <Callout theme={theme} tone="warning" alert>
-                  <Text style={{ color: colors.statusWarning, fontWeight: "600" }}>{t("noProvidersWarning")}</Text>
-                </Callout>
-              ) : null}
-              <Text style={{ color: colors.foregroundMuted }}>{t("providerHint")}</Text>
-              <SettingsCard>
-                {Array.from(providerOptions, (provider) => (
-                  <View key={provider}>
-                    <SettingsSwitch
-                      label={provider}
-                      value={providers.includes(provider)}
-                      disabled={busy}
-                      onValueChange={(enabled) => { void updateProviders(provider, enabled); }}
-                    />
-                    {!known.has(provider) ? (
-                      <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-                        <ActionButton
-                          theme={theme}
-                          label={t("removeProvider")}
-                          accessibilityLabel={t("removeNamed", { name: provider })}
-                          disabled={busy}
-                          onPress={() => { void updateProviders(provider, false); }}
-                        />
-                      </View>
-                    ) : null}
-                  </View>
-                ))}
-              </SettingsCard>
-              <View style={{ gap: 8 }}>
-                <Field theme={theme} label={t("providerId")} value={providerId} onChangeText={setProviderId} disabled={busy} />
-                <ActionButton
-                  theme={theme}
-                  label={t("addProvider")}
-                  disabled={busy || !requestedProvider || providers.includes(requestedProvider)}
-                  onPress={() => {
-                    void updateProviders(requestedProvider, true).then((ok) => {
-                      if (ok) setProviderId("");
-                    });
-                  }}
-                />
-              </View>
-            </ScrollView>
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-                flexShrink: 0,
-                borderTopWidth: 1,
-                borderTopColor: colors.border,
-                paddingTop: 12,
-                marginTop: 8,
-              }}
-            >
-              <ActionButton theme={theme} label={t("close")} disabled={busy} onPress={() => setProvidersOpen(false)} />
-            </View>
-          </Modal.Content>
-        </Modal>
-      ) : null}
 
       {dialog?.kind === "edit" ? (
         <ServerEditor
