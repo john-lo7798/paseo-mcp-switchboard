@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- The **Providers** list now follows Paseo's available providers. Providers disabled or removed in Paseo stay visible as removable rows if you previously selected them, assigned them a default Profile, or added them manually.
+
 ## [0.10.2] - 2026-12-07
 
 ### Changed

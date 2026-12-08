@@ -14,7 +14,7 @@
 
 当已勾选的 Provider 在 Paseo 里启动交互式 agent 时，MCP 总控台会把本主机清单中已启用的服务器（包括已启用并登录的 **Composio MCP**）一起注入给它，但在该会话中关闭的条目除外。修改服务器设置后，对之后新启动或重启的 agent 生效。
 
-- **Provider 全局开关：** 安装后默认已勾选 `claude`、`codex`、`antigravity` 和 `better-paseo-antigravity`。如果一个都不勾，就不会注入给任何 agent，列表顶部也会弹出警告。
+- **Provider 全局开关：** 安装后默认已勾选 `claude`、`codex`、`antigravity` 和 `better-paseo-antigravity`。列表会跟随 Paseo 的可用 Provider。已勾选、绑定了默认 Profile 或手动添加的 Provider 即使不可用，也能在列表里手动移除。如果一个都不勾，就不会注入给任何 agent，列表顶部也会弹出警告。
 - **自动跳过的场景** — 带 Bots 标签（`paseo-bots.bot`）的 agent 自行管理 MCP。自动套用可能在创建 Bot 会话时写入关闭名单，打开该会话时总控台仍会跳过所有 MCP 注入。仅查看历史记录的打开也会跳过。
 - **只读重名提醒：** 保存时会只读检查 Claude Code、Codex 和 Antigravity 的原生配置，遇到同名条目会给出提示。
 - **会话内 MCP 开关与 Profile：** 宽屏点击输入框旁的 **MCP** 小标签，输入框放不下时在模型选择面板底部，手机和窄屏在点击输入框模型按钮打开的「智能体设置」面板底部（后两者以整行卡片形式展示），即可打开弹窗（桌面端居中显示，手机和窄屏使用宿主底部弹层）：

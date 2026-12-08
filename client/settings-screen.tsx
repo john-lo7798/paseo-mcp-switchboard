@@ -8,7 +8,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { oauthResourceKey, oauthStatusRpc } from "../shared/oauth-contracts.ts";
 import {
@@ -80,14 +80,24 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const oauthUnavailable = oauth.isError || oauthStatus?.settings === "unavailable";
   const refreshOAuth = () => { void oauth.refetch(); };
 
+  const availableQueryKey = useMemo(() => ["switchboard", host.id, "available-providers"], [host.id]);
   const available = useQuery({
-    queryKey: ["switchboard", host.id, "available-providers"],
+    queryKey: availableQueryKey,
     enabled: ready,
     queryFn: async () => {
       const result = await paseo.providers.listAvailable();
+      if (result.error != null) throw new Error("Failed to list available providers");
       return result.providers.filter(({ available }) => available).map(({ provider }) => provider);
     },
   });
+  useEffect(() => {
+    if (!ready) return;
+    return paseo.providers.subscribe(() => {
+      const filter = { queryKey: availableQueryKey };
+      // React Query reuses the first in-flight request unless it is explicitly cancelled.
+      void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter));
+    });
+  }, [availableQueryKey, paseo, queryClient, ready]);
   const save = useMutation({
     mutationFn: ({ values, revision }: Snapshot) => settings.save(values, revision),
   });
@@ -112,7 +122,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const noProviders = providers.length === 0;
   const staticNames = new Set(baseValues.servers.map(({ name }) => name));
   const serverNames = baseValues.composio ? new Set([...staticNames, baseValues.composio.name]) : staticNames;
-  const known = new Set([...DEFAULT_PROVIDERS, ...(available.data ?? [])]);
+  const known = new Set(available.data ?? DEFAULT_PROVIDERS);
   const nativeCheck = checkNative.data;
   const showSaveError = ready && (Boolean(settings.saveError) || failedRevision === settings.revision);
 

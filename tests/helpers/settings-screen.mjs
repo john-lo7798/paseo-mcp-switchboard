@@ -4,7 +4,7 @@ import { beforeEach, mock } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, useEffect, useState } from "react";
 import { create } from "react-test-renderer";
-import { switchboardSettings } from "../../shared/switchboard.ts";
+import { DEFAULT_PROVIDERS, switchboardSettings } from "../../shared/switchboard.ts";
 import { MockTextInput } from "./text-input.mjs";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,12 +25,15 @@ beforeEach(() => {
     copies: [],
     toasts: [],
     subscriptions: [],
+    providerListeners: new Set(),
+    providerAvailability: DEFAULT_PROVIDERS.map((provider) => ({ provider, available: true, error: null })),
     prepared: [],
     dimensions: { width: 1024, height: 900 },
     platform: "web",
     clearCalls: 0,
     dismissModal: null,
   };
+  mocks.listAvailableProviders = async () => ({ providers: mocks.providerAvailability, error: null });
   mocks.oauthRead = async () => mocks.oauthStatus;
   mocks.openExternalImpl = async (url) => { mocks.openedAuthorizationUrls.push(url); };
   // 每个用例复用同一组 RPC 函数。导出弹窗的 effect 依赖函数身份。
@@ -89,7 +92,14 @@ const composioDefaults = {
   "switchboard.composio.accounts.rename": () => ({ ok: true }),
 };
 
-const paseo = { providers: { listAvailable: async () => ({ providers: [] }) } };
+const paseo = { providers: {
+  listAvailable: () => state.listAvailableProviders(),
+  subscribe: (listener) => {
+    const listeners = state.providerListeners;
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+} };
 const passthrough = ({ children }) => children;
 function MockModal({ open, icon, children, onOpenChange, ...props }) {
   const [unmountedByHost, setUnmountedByHost] = useState(false);

@@ -514,6 +514,93 @@ test("import JSON saves immediately with distinct IDs and keeps input on failure
   assert.equal(screen.find("TextInput", { accessibilityLabel: "json" })?.props.displayedText, "");
 });
 
+test("the Providers section only lists available or saved providers after loading", async (t) => {
+  const screen = mountScreen(t);
+  screen.mocks.providerAvailability = [
+    { provider: "claude", available: true, error: null },
+    { provider: "detected-cli", available: true, error: null },
+    { provider: "better-paseo-antigravity", available: false, error: null },
+  ];
+  await screen.render(screen.ready("rev-1", { providers: ["claude"] }));
+  await screen.waitFor(() => screen.find("View", { testID: "provider-row-detected-cli" }));
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-better-paseo-antigravity" })), false);
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-antigravity" })), false);
+});
+
+test("a successful provider list response may omit its error field", async (t) => {
+  const screen = mountScreen(t);
+  screen.mocks.listAvailableProviders = async () => ({
+    providers: [{ provider: "detected-cli", available: true, error: null }],
+  });
+  await screen.render(screen.ready("rev-1", { providers: [] }));
+  await screen.waitFor(() => screen.find("View", { testID: "provider-row-detected-cli" }));
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-claude" })), false);
+});
+
+test("unavailable providers with saved selections or defaults remain removable", async (t) => {
+  const screen = mountScreen(t);
+  screen.mocks.providerAvailability = [{ provider: "detected-cli", available: true, error: null }];
+  const ready = screen.ready("rev-1", {
+    providers: ["codex"],
+    profiles: [{ id: "prf-1", name: "Light", disabled: [] }],
+    providerProfileDefaults: { antigravity: "prf-1" },
+  });
+  await screen.render(ready);
+  await screen.waitFor(() => screen.find("View", { testID: "provider-row-detected-cli" }));
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-codex" }).props.accessibilityState.checked, true);
+  assert.equal(screen.find("Pressable", { testID: "provider-switch-antigravity" }).props.accessibilityState.checked, false);
+  for (const provider of ["codex", "antigravity"]) {
+    const row = screen.find("View", { testID: `provider-row-${provider}` });
+    assert.equal(row.findAllByType("Pressable").some(({ props }) => props.accessibilityLabel === "removeNamed"), true);
+  }
+  assert.equal(screen.save.mock.calls.length, 0);
+  const boundRow = screen.find("View", { testID: "provider-row-antigravity" });
+  await act(async () => {
+    boundRow.findAllByType("Pressable").find(({ props }) => props.accessibilityLabel === "removeNamed").props.onPress();
+  });
+  assert.deepEqual(screen.save.mock.calls[0]?.arguments[0], { ...ready.values, providerProfileDefaults: {}, customProviders: undefined });
+});
+
+test("provider snapshot updates refetch the list while settings are open", async (t) => {
+  const screen = mountScreen(t);
+  screen.mocks.providerAvailability = [{ provider: "old-cli", available: true, error: null }];
+  await screen.render(screen.ready("rev-1", { providers: [] }));
+  await screen.waitFor(() => screen.find("View", { testID: "provider-row-old-cli" }));
+
+  screen.mocks.providerAvailability = [];
+  await act(async () => {
+    for (const listener of screen.mocks.providerListeners) listener({ entries: [] });
+  });
+  await screen.waitFor(() => !screen.find("View", { testID: "provider-row-old-cli" }));
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-claude" })), false);
+  assert.equal(screen.save.mock.calls.length, 0);
+
+  await screen.unmount();
+  assert.equal(screen.mocks.providerListeners.size, 0);
+});
+
+test("a provider snapshot update supersedes an in-flight initial list request", async (t) => {
+  const screen = mountScreen(t);
+  let finishInitialRequest;
+  const initialRequest = new Promise((resolve) => { finishInitialRequest = resolve; });
+  screen.mocks.listAvailableProviders = t.mock.fn(() => initialRequest);
+  const firstList = screen.mocks.listAvailableProviders;
+  await screen.render(screen.ready("rev-1", { providers: [] }));
+  assert.equal(firstList.mock.calls.length, 1);
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-claude" })), true);
+
+  screen.mocks.listAvailableProviders = async () => ({
+    providers: [{ provider: "new-cli", available: true, error: null }],
+    error: null,
+  });
+  await act(async () => {
+    for (const listener of screen.mocks.providerListeners) listener({ entries: [] });
+    finishInitialRequest({ providers: [{ provider: "old-cli", available: true, error: null }], error: null });
+  });
+  await screen.waitFor(() => screen.find("View", { testID: "provider-row-new-cli" }));
+  assert.equal(Boolean(screen.find("View", { testID: "provider-row-old-cli" })), false);
+});
+
 test("adding and removing a custom provider in settings saves immediately and closes the form only on success", async (t) => {
   let allowSave = false;
   const screen = mountScreen(t, { saveImpl: async () => allowSave });
