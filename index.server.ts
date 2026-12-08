@@ -56,10 +56,10 @@ export default function contribute(server: PluginServerContext) {
     await within(managed.gateway.ensureListening(), 2_000);
     return entry ? managed.gateway.resolve(entry, "probe") : managed.gateway.resolveComposio("probe");
   });
-  server.handle(exportRpc, async ({ format }) => {
+  server.handle(exportRpc, async ({ format, serverIds }) => {
     try {
       const saved = await settings.read();
-      if (saved.status === "ready") return exportConfiguration(saved.values, format);
+      if (saved.status === "ready") return exportConfiguration(saved.values, format, serverIds);
     } catch {
       // Settings and serializer errors can contain configuration values.
     }

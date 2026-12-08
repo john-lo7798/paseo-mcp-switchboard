@@ -265,9 +265,11 @@ test("export warns about secrets before copying without draft notice and reports
   const screen = mountScreen(t);
   const { exportsRead, copies, toasts } = screen.mocks;
   const baseline = exportsRead.length;
-  await screen.render(screen.ready("saved"));
+  await screen.render(screen.ready("saved", {
+    servers: [{ id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx", env: { TOKEN: "fixture" } } }],
+  }));
   await screen.press("exportTitle");
-  assert.deepEqual(exportsRead.slice(baseline), ["claude"]);
+  assert.deepEqual(exportsRead.slice(baseline), [{ format: "claude", serverIds: ["local"] }]);
   assert.equal(Boolean(screen.text("exportSavedOnly")), false);
   assert.ok(screen.text("exportSecretWarning"));
   const preview = screen.find("TextInput", { accessibilityLabel: "exportText" });
@@ -275,10 +277,120 @@ test("export warns about secrets before copying without draft notice and reports
   assert.equal(preview.props.selectTextOnFocus, true);
   assert.equal(preview.props.value, "fixture-export-claude");
   await act(async () => screen.find("SettingsSelect", { label: "exportFormat" }).props.onValueChange("codex"));
-  assert.deepEqual(exportsRead.slice(baseline), ["claude", "codex"]);
+  assert.deepEqual(exportsRead.slice(baseline), [
+    { format: "claude", serverIds: ["local"] },
+    { format: "codex", serverIds: ["local"] },
+  ]);
   await screen.press("exportCopy");
   assert.equal(copies.at(-1), "fixture-export-codex");
   assert.equal(toasts.at(-1), "exportCopyFailed");
+});
+
+test("export keeps a single managed Composio notice with or without selected servers", async (t) => {
+  const screen = mountScreen(t);
+  const { exportsRead } = screen.mocks;
+  const composio = { name: "router", enabled: true };
+  const notices = () => screen.findAll("Text", { children: "entryIssue router exportComposio" }).length;
+  screen.mocks.exportConfig = async () => ({
+    text: "fixture-export",
+    containsSecrets: false,
+    skipped: [{ name: composio.name, reason: "exportComposio" }],
+    notes: [],
+  });
+
+  await screen.render(screen.ready("composio-only", { composio }));
+  await screen.press("exportTitle");
+  assert.equal(exportsRead.length, 0);
+  assert.equal(notices(), 1, "Composio-only settings show the notice without an export request");
+  await screen.dismissModal();
+
+  await screen.render(screen.ready("with-server", {
+    composio,
+    servers: [{ id: "local", name: "local", enabled: true, config: { type: "stdio", command: "npx" } }],
+  }));
+  await screen.press("exportTitle");
+  assert.deepEqual(exportsRead, [{ format: "claude", serverIds: ["local"] }]);
+  assert.equal(screen.find("TextInput", { accessibilityLabel: "exportText" })?.props.value, "fixture-export");
+  assert.equal(notices(), 1, "the RPC response does not duplicate the notice");
+  await screen.press("exportSelectNone");
+  assert.equal(exportsRead.length, 1);
+  assert.equal(notices(), 1, "clearing the selection keeps the notice");
+});
+
+test("export search filters only visible rows and bulk actions apply to all saved servers", async (t) => {
+  const screen = mountScreen(t, { compact: true, platform: "ios" });
+  const servers = Array.from({ length: 8 }, (_, i) => ({
+    id: `srv-${i}`, name: `server-${i}`, enabled: i !== 7, config: { type: "stdio", command: "npx" },
+  }));
+  const { exportsRead } = screen.mocks;
+  await screen.render(screen.ready("saved", { servers, composio: { name: "router", enabled: true } }));
+  await screen.press("exportTitle");
+  assert.equal(Boolean(screen.text("exportSelectedCount 7/8")), true);
+  const toggle = (id) => screen.find("Pressable", { testID: `export-switch-${id}` });
+  for (const entry of servers) assert.equal(toggle(entry.id)?.props.accessibilityState.checked, entry.enabled);
+  assert.equal(Boolean(screen.text("exportServerDisabled")), true);
+  assert.equal(toggle("srv-7")?.props.disabled, false);
+
+  const search = screen.find("TextInput", { testID: "export-servers-search" });
+  await act(async () => search.props.onChangeText(" SERVER-7 "));
+  assert.equal(Boolean(toggle("srv-0")), false);
+  assert.equal(Boolean(toggle("srv-7")), true);
+  assert.equal(Boolean(screen.text("exportSelectedCount 7/8")), true);
+  assert.equal(exportsRead.length, 1);
+
+  await screen.press("exportSelectAll");
+  assert.deepEqual(exportsRead.at(-1), { format: "claude", serverIds: servers.map(({ id }) => id) });
+  assert.equal(Boolean(screen.text("exportSelectedCount 8/8")), true);
+  const callsBeforeClear = exportsRead.length;
+  await screen.press("exportSelectNone");
+  assert.equal(exportsRead.length, callsBeforeClear);
+  assert.equal(Boolean(screen.text("exportSelectedCount 0/8")), true);
+  assert.equal(Boolean(screen.text("exportSelectRequired")), true);
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "exportCopy" })?.props.disabled, true);
+});
+
+test("the card menu preselects its disabled server and settings export opens with fresh defaults", async (t) => {
+  const screen = mountScreen(t);
+  const { exportsRead } = screen.mocks;
+  const servers = [
+    { id: "on", name: "enabled", enabled: true, config: { type: "stdio", command: "npx" } },
+    { id: "off", name: "disabled", enabled: false, config: { type: "stdio", command: "npx" } },
+  ];
+  await screen.render(screen.ready("saved", { servers }));
+  await act(async () => screen.findAll("Pressable", { accessibilityLabel: "moreActionsNamed" })[1].props.onPress());
+  await screen.press("exportNamed");
+  assert.deepEqual(exportsRead.at(-1), { format: "claude", serverIds: ["off"] });
+  assert.equal(Boolean(screen.find("TextInput", { testID: "export-servers-search" })), false);
+  await screen.pressTestId("export-switch-on");
+  assert.deepEqual(exportsRead.at(-1), { format: "claude", serverIds: ["on", "off"] });
+  await act(async () => screen.find("SettingsSelect", { label: "exportFormat" }).props.onValueChange("codex"));
+  assert.deepEqual(exportsRead.at(-1), { format: "codex", serverIds: ["on", "off"] });
+  await screen.dismissModal();
+  await screen.press("exportTitle");
+  assert.deepEqual(exportsRead.at(-1), { format: "claude", serverIds: ["on"] });
+});
+
+test("export preview and copy use only the latest selection response", async (t) => {
+  const screen = mountScreen(t);
+  const pending = [];
+  screen.mocks.exportConfig = () => new Promise((resolve) => pending.push(resolve));
+  await screen.render(screen.ready("saved", {
+    servers: [
+      { id: "first", name: "first", enabled: true, config: { type: "stdio", command: "npx" } },
+      { id: "second", name: "second", enabled: false, config: { type: "stdio", command: "npx" } },
+    ],
+  }));
+  await screen.press("exportTitle");
+  await screen.pressTestId("export-switch-second");
+  assert.equal(pending.length, 2);
+  const finish = (index, text) => act(async () => pending[index]({ text, containsSecrets: false, skipped: [], notes: [] }));
+  const preview = () => screen.find("TextInput", { accessibilityLabel: "exportText" })?.props.value;
+  assert.equal(screen.find("Pressable", { accessibilityLabel: "exportCopy" })?.props.disabled, true);
+  await finish(1, "fixture-latest-config");
+  await finish(0, "fixture-older-config");
+  assert.equal(preview(), "fixture-latest-config");
+  await screen.press("exportCopy");
+  assert.equal(screen.mocks.copies.at(-1), "fixture-latest-config");
 });
 
 test("a saved OAuth entry keeps its auth flag when edited and changing its URL shows a warning", async (t) => {
@@ -884,7 +996,7 @@ test("all rendered Lucide Icon names use PascalCase across cards, menus, probe s
   assert.deepEqual(invalid, []);
 });
 
-test("overflow menu renders full-width icon rows with dividers for disconnect, delete, and cancel", async (t) => {
+test("overflow menu renders full-width icon rows with dividers for disconnect, export, delete, and cancel", async (t) => {
   const screen = mountScreen(t);
   const entry = { id: "remote", name: "remote", enabled: true, auth: "oauth", config: { type: "http", url: "https://remote.example.test/mcp" } };
   screen.mocks.oauthStatus = {
@@ -898,7 +1010,7 @@ test("overflow menu renders full-width icon rows with dividers for disconnect, d
   const modal = screen.find("Modal", { title: "remote" });
   assert.equal(Boolean(modal), true);
   const rows = modal.findAllByType("Pressable");
-  assert.deepEqual(rows.map(({ props }) => props.accessibilityLabel), ["oauthDisconnect", "removeNamed", "cancel"]);
+  assert.deepEqual(rows.map(({ props }) => props.accessibilityLabel), ["oauthDisconnect", "exportNamed", "removeNamed", "cancel"]);
   for (const row of rows) {
     const style = row.props.style({ pressed: false });
     assert.equal(style.width, "100%");
@@ -907,6 +1019,7 @@ test("overflow menu renders full-width icon rows with dividers for disconnect, d
   }
   assert.equal(rows[1].props.style({ pressed: false }).borderTopWidth, 1);
   assert.equal(rows[2].props.style({ pressed: false }).borderTopWidth, 1);
+  assert.equal(rows[3].props.style({ pressed: false }).borderTopWidth, 1);
 });
 
 test("compact Providers are in known-first order and hide only the inactive pickers with no default", async (t) => {

@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription, type SubscriptionEvent, type SubscriptionInput } from "@getpaseo/plugin";
 import { z } from "zod";
+import { serverId } from "./switchboard.ts";
 
 const probeTarget = z.object({ name: z.string(), revision: z.string() });
 const probeTicket = z.object({ ticket: z.string().uuid() });
@@ -38,7 +39,7 @@ export type ProbeResult = SubscriptionEvent<typeof testSubscription>;
 export const exportFormat = z.enum(["claude", "codex", "antigravity"]);
 export const exportRpc = defineRpc({
   name: "switchboard.export",
-  input: z.object({ format: exportFormat }),
+  input: z.object({ format: exportFormat, serverIds: z.array(serverId).min(1) }),
   output: z.object({
     text: z.string(),
     containsSecrets: z.boolean(),

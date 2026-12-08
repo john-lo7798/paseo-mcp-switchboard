@@ -35,13 +35,16 @@ beforeEach(() => {
   };
   mocks.listAvailableProviders = async () => ({ providers: mocks.providerAvailability, error: null });
   mocks.oauthRead = async () => mocks.oauthStatus;
+  mocks.exportConfig = async ({ format }) => ({
+    text: "fixture-export-" + format, containsSecrets: true, skipped: [], notes: [],
+  });
   mocks.openExternalImpl = async (url) => { mocks.openedAuthorizationUrls.push(url); };
   // 每个用例复用同一组 RPC 函数。导出弹窗的 effect 依赖函数身份。
   mocks.rpcs = {
     "switchboard.native-conflicts": (input) => mocks.conflictsRead(input),
-    "switchboard.export": async ({ format }) => {
-      mocks.exportsRead.push(format);
-      return { text: "fixture-export-" + format, containsSecrets: true, skipped: [], notes: [] };
+    "switchboard.export": async (input) => {
+      mocks.exportsRead.push(input);
+      return mocks.exportConfig(input);
     },
     "switchboard.test.prepare": async (target) => {
       const input = { ticket: randomUUID() };
@@ -151,6 +154,8 @@ mock.module("@getpaseo/plugin/client", { namedExports: {
     t: (key, params) => key === "oauthAuthority" ? `${key} ${params.authorization ?? params.issuer} ${params.resource}`
       : key === "composioConnectedAccountMany" ? `${key} ${params.total}`
       : key === "probeEnvKeys" ? `${key} ${params.total} ${params.names}`
+      : key === "exportSelectedCount" ? `${key} ${params.selected}/${params.total}`
+      : key === "entryIssue" ? `${key} ${params.name} ${params.reason}`
       : params?.sources ? `${key} ${params.sources}` : key,
   }),
 } });

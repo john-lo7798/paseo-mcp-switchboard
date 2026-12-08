@@ -326,7 +326,7 @@ test("truncating stderr never exposes fragments of repeated credentials", async 
 
 type TestHandler = (input: ProbeInput, context: { signal: AbortSignal; push(event: ProbeResult): Promise<void> }) => Promise<void>;
 type PrepareHandler = (target: ProbeTarget) => ProbeInput;
-type ExportHandler = (input: { format: "claude" }) => Promise<unknown>;
+type ExportHandler = (input: { format: "claude"; serverIds: string[] }) => Promise<unknown>;
 
 function installHandlers(entries: ServerEntry[]) {
   const saved = { status: "ready" as const, revision: "saved", values: switchboardSettings.schema.parse({ servers: entries }) };
@@ -386,13 +386,13 @@ test("expired, unknown, and pre-restart tickets never start the saved command", 
   assert.equal(await readOptional(marker), "");
 });
 
-test("export RPC uses only saved and enabled entries", async () => {
+test("export RPC uses only selected entries from saved settings", async () => {
   const { exportSaved, cleanup } = installHandlers([
     { id: "omitted", name: "omitted", enabled: false, config: stdio("ok") },
     { id: "saved", name: "saved", enabled: true, config: { type: "http", url: "https://example.test/mcp" } },
   ]);
   try {
-    const result = exportRpc.output.parse(await exportSaved({ format: "claude" }));
+    const result = exportRpc.output.parse(await exportSaved({ format: "claude", serverIds: ["saved", "unknown"] }));
     assert.deepEqual(JSON.parse(result.text), { mcpServers: { saved: { type: "http", url: "https://example.test/mcp" } } });
     assert.equal(result.containsSecrets, false);
   } finally {

@@ -2,7 +2,8 @@ import { stringify } from "smol-toml";
 import type { ExportFormat, ExportResult } from "../shared/connection-contracts.ts";
 import { isOAuthEntry, type SwitchboardValues } from "../shared/switchboard.ts";
 
-export function exportConfiguration(values: SwitchboardValues, format: ExportFormat): ExportResult {
+export function exportConfiguration(values: SwitchboardValues, format: ExportFormat, serverIds: readonly string[]): ExportResult {
+  const selectedIds = new Set(serverIds);
   const entries: [string, object][] = [];
   const skipped: ExportResult["skipped"] = [];
   const notes: ExportResult["notes"] = [];
@@ -10,8 +11,8 @@ export function exportConfiguration(values: SwitchboardValues, format: ExportFor
   if (values.composio?.enabled) skipped.push({ name: values.composio.name, reason: "exportComposio" });
 
   for (const entry of values.servers) {
-    const { name, enabled, config } = entry;
-    if (!enabled) continue;
+    const { id, name, config } = entry;
+    if (!selectedIds.has(id)) continue;
     if (config.type === "sse" && format !== "claude") {
       skipped.push({ name, reason: format === "codex" ? "exportCodexSse" : "exportAntigravitySse" });
       continue;

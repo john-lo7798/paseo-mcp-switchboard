@@ -124,6 +124,7 @@ export function ServerCard({
   refreshOAuth,
   onToggle,
   onEdit,
+  onExport,
   onDelete,
 }: {
   theme: Theme;
@@ -139,6 +140,7 @@ export function ServerCard({
   refreshOAuth: () => void;
   onToggle: (enabled: boolean) => void;
   onEdit: () => void;
+  onExport: () => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation(messages);
@@ -287,11 +289,23 @@ export function ServerCard({
             ) : null}
             <MenuRow
               theme={theme}
+              icon="Download"
+              label={t("exportAction")}
+              accessibilityLabel={t("exportNamed", { name: entry.name })}
+              bordered={oauth.canDisconnect}
+              disabled={busy}
+              onPress={() => {
+                setMenuOpen(false);
+                onExport();
+              }}
+            />
+            <MenuRow
+              theme={theme}
               icon="Trash2"
               label={t("remove")}
               accessibilityLabel={t("removeNamed", { name: entry.name })}
               tone="danger"
-              bordered={oauth.canDisconnect}
+              bordered
               disabled={busy}
               onPress={() => {
                 setMenuOpen(false);
