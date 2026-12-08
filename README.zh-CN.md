@@ -52,7 +52,7 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 }
 ```
 
-4. **选择注入到哪些 Provider：** Provider 是全局设置，安装后默认已勾选 `claude`、`codex`、`antigravity`、`better-paseo-antigravity`（这 4 种已实测能收到并调用注入的 MCP）。开着的服务器（包括 Composio MCP）都会注入给已勾选的 Provider；如果一个都不勾，就不会注入给任何 agent，界面也会给出警告。在「Profile 组合」下方的「Provider」区块开关注入，或添加自定义 Provider。
+4. **选择注入到哪些 Provider：** Provider 是全局设置，安装后默认已勾选 `claude`、`codex`、`antigravity`、`better-paseo-antigravity`（这 4 种已实测能收到并调用注入的 MCP）。开着的服务器（包括 Composio MCP）都会注入给已勾选的 Provider。如果一个都不勾，就不会注入给任何 agent，界面也会给出警告。在「Profile 组合」下方的「Provider」区块开关注入，或添加自定义 Provider。列表会随 Paseo 的可用 Provider 更新。已勾选、绑定了默认 Profile 或手动添加的 Provider 即使不可用，也会保留为可移除的条目。
 5. **OAuth 登录：** 对支持动态客户端注册的远程 Streamable HTTP MCP（如 Notion、Linear），在编辑器里打开 **OAuth 登录**（要求 HTTPS 网址；本机调试允许 `localhost`/`127.0.0.1`），保存后点 **登录**，再点 **在浏览器中授权**。
 6. **连接测试：** 对已保存的 HTTP 或 stdio 服务器点 **测试**，可检查连通性并查看第一页工具数。测试 stdio 服务器前会先弹出确认窗（展示目标主机、命令、参数和环境变量键名），点“取消”不会下载或运行任何东西。暂不支持旧版 SSE 的连接测试。
 7. **导出配置：** 点 **导出配置**，可将已保存且已启用的条目生成 **Claude JSON**、**Codex TOML** 或 **Antigravity JSON** 文本供手动复制。导出不包含插件保存的 OAuth 凭据（OAuth 条目只导出上游 URL，需要在目标 CLI 里重新登录），但你自己填写在 URL、headers 和 env 里的内容会原样导出。导出不会向磁盘写任何文件。

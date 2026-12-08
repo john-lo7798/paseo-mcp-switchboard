@@ -4,6 +4,12 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [未发布]
+
+### 修复
+
+- 设置页的「Provider」列表会随 Paseo 的可用 Provider 更新。已关闭或移除的 Provider 如果仍被勾选、绑定了默认 Profile，或曾被手动添加，会保留为可移除的条目。
+
 ## [0.10.2] - 2026-12-07
 
 ### 变更
