@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.0] - 2026-12-07
+
+### Added
+
+- Choose which servers to export, including disabled servers, or start with just one server by choosing **Export** from its card menu.
+
 ## [0.10.3] - 2026-12-07
 
 ### Fixed

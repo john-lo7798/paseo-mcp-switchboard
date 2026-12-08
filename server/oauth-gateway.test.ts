@@ -117,7 +117,7 @@ test("probe uses the gateway and status, export, failures and logs expose no fix
   assert.equal(probe[0].toolNames, undefined);
   assert.equal(fixture.calls.filter(({ path }) => path === "/workspace/mcp").at(-1)?.headers.authorization,
     "Bearer " + fixture.secrets.access);
-  const exported = await app.rpc(exportRpc, { format: "claude" });
+  const exported = await app.rpc(exportRpc, { format: "claude", serverIds: ["static", "managed"] });
   assert.deepEqual(JSON.parse(exported.text).mcpServers.managed, { type: "http", url: fixture.resource });
   assert.deepEqual(exported.notes, [{ name: "managed", note: "exportOAuthClaude" }]);
   assert.equal(exported.containsSecrets, false);

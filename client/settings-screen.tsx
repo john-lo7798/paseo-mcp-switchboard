@@ -65,7 +65,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
   const [pendingValues, setPendingValues] = useState<SwitchboardValues | null>(null);
   const [failedRevision, setFailedRevision] = useState<Snapshot["revision"] | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportServerIds, setExportServerIds] = useState<string[] | null>(null);
   const [listWidth, setListWidth] = useState(0);
   const ready = settings.status === "ready";
   const base = ready ? settings : dialog?.base;
@@ -276,6 +276,7 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
                     }, { optimistic: true, toastOnError: true });
                   }}
                   onEdit={() => setDialog({ kind: "edit", base, entry })}
+                  onExport={() => setExportServerIds([entry.id])}
                   onDelete={() => setDialog({ kind: "delete", base, entry })}
                 />
               );
@@ -297,7 +298,12 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
         <View style={rowActions}>
           <ActionButton theme={theme} label={t("addServer")} disabled={busy} onPress={() => setDialog({ kind: "edit", base })} />
           <ActionButton theme={theme} label={t("importJson")} disabled={busy} onPress={() => setDialog({ kind: "import", base })} />
-          <ActionButton theme={theme} label={t("exportTitle")} disabled={busy} onPress={() => setExportOpen(true)} />
+          <ActionButton
+            theme={theme}
+            label={t("exportTitle")}
+            disabled={busy}
+            onPress={() => setExportServerIds(servers.filter(({ enabled }) => enabled).map(({ id }) => id))}
+          />
         </View>
         {nativeCheck !== undefined ? (
           <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
@@ -414,7 +420,16 @@ function SettingsEditor({ theme, layout, host }: PluginSurfaceProps) {
           }}
         />
       ) : null}
-      {exportOpen && ready ? <ExportDialog theme={theme} onClose={() => setExportOpen(false)} /> : null}
+      {exportServerIds !== null && ready ? (
+        <ExportDialog
+          theme={theme}
+          compact={layout.compact}
+          servers={servers}
+          initialServerIds={exportServerIds}
+          composioName={values.composio?.enabled ? values.composio.name : undefined}
+          onClose={() => setExportServerIds(null)}
+        />
+      ) : null}
     </View>
   );
 }

@@ -175,7 +175,7 @@ test("Composio keeps managed names unique, skips export, and coexists with an OA
   assert.deepEqual(await app.rpc(oauthFinishRpc, { callbackUrl: callback.href }), { ok: true });
   const joined = await app.open();
   assert.deepEqual(Object.keys(joined!.mcpServers).sort(), ["router", "static", "test11"]);
-  const exported = await app.rpc(exportRpc, { format: "claude" });
+  const exported = await app.rpc(exportRpc, { format: "claude", serverIds: [staticEntry.id, oauthEntry.id] });
   assert.deepEqual(exported.skipped, [{ name: "router", reason: "exportComposio" }]);
   assert.deepEqual(JSON.parse(exported.text).mcpServers.test11, { type: "http", url: oauth.resource });
   assert.ok(!exported.text.includes(fixture.secrets.project));

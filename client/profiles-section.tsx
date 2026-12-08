@@ -1,9 +1,9 @@
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, ScrollView, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useRef, useState } from "react";
 import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { Profile, SwitchboardValues } from "../shared/switchboard.ts";
-import { ActionButton, Callout, ConfirmModal, EntryToggle, Field, SearchInput, UncontrolledTextInput, type Theme } from "./controls";
+import { ActionButton, Callout, ConfirmModal, Field, SearchInput, UncontrolledTextInput, type Theme } from "./controls";
 import { messages } from "./messages";
 import {
   buildProfileDisabledForSettingsEdit,
@@ -22,6 +22,7 @@ import {
   SERVER_SEARCH_THRESHOLD,
   validateProfileName,
 } from "./profiles";
+import { ServerSwitchList } from "./server-switch-list";
 
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 const NAME_CHAR_COUNT_THRESHOLD = 32;
@@ -54,12 +55,6 @@ type ProfileDialog =
       error?: "profileDeleteConflict" | "dialogSaveError";
     };
 
-function switchItemTypeKey(kind: ProfileSwitchItem["kind"]) {
-  if (kind === "oauth") return "sessionTypeOAuth" as const;
-  if (kind === "composio") return "sessionTypeComposio" as const;
-  return "sessionTypeStandard" as const;
-}
-
 function ProfileSwitchList({
   theme,
   compact,
@@ -80,97 +75,33 @@ function ProfileSwitchList({
   onToggleItem: (id: string) => void;
 }) {
   const { t } = useTranslation(messages);
-  const { colors } = theme;
+  const rows = visibleItems.map((item) => {
+    const globallyOff = !item.enabled;
+    const isOff = (globallyOff ? originalDisabledSet : disabledIds).has(item.id);
+    const hint = globallyOff
+      ? t(isOff ? "profileSwitchGloballyAndProfileOffHint" : "profileSwitchGloballyOffHint")
+      : isOff
+        ? t("profileSwitchOffHint")
+        : null;
+    return {
+      ...item,
+      checked: !isOff,
+      disabled: globallyOff || interactionDisabled,
+      opacity: globallyOff ? 0.6 : isOff ? 0.74 : 1,
+      hint,
+      label: t("profileSwitchA11y", { name: item.name }),
+    };
+  });
   return (
-    <ScrollView
-      style={{ maxHeight }}
-      contentContainerStyle={{
-        backgroundColor: colors.surface0,
-        borderColor: colors.border,
-        borderWidth: 1,
-        borderRadius: 10,
-        paddingHorizontal: 12,
-      }}
-    >
-      {visibleItems.length === 0 ? (
-        <Text
-          testID="profile-switches-search-empty"
-          style={{ color: colors.foregroundMuted, fontSize: 12.5, paddingVertical: 14 }}
-        >
-          {t("noMatchingServers")}
-        </Text>
-      ) : (
-        visibleItems.map((item, index) => {
-          const globallyOff = !item.enabled;
-          const isOff = globallyOff
-            ? originalDisabledSet.has(item.id)
-            : disabledIds.has(item.id);
-          const rowDisabled = globallyOff || interactionDisabled;
-          const subHint = globallyOff
-            ? t(isOff ? "profileSwitchGloballyAndProfileOffHint" : "profileSwitchGloballyOffHint")
-            : isOff
-              ? t("profileSwitchOffHint")
-              : null;
-
-          return (
-            <View
-              key={`${item.kind}:${item.id}`}
-              testID={`profile-switch-row-${item.id}`}
-              style={{
-                paddingVertical: compact ? 10 : 9,
-                borderTopWidth: index === 0 ? 0 : 1,
-                borderTopColor: colors.border,
-                gap: 3,
-                opacity: globallyOff ? 0.6 : isOff ? 0.74 : 1,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                    style={{ color: colors.foreground, fontSize: 13.5, fontWeight: "600", flexShrink: 1 }}
-                  >
-                    {item.name}
-                  </Text>
-                  <View
-                    style={{
-                      backgroundColor: colors.surface2,
-                      borderColor: colors.border,
-                      borderWidth: 1,
-                      borderRadius: 4,
-                      paddingHorizontal: 5,
-                      paddingVertical: 1,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Text style={{ color: colors.foregroundMuted, fontSize: 10.5, fontWeight: "500" }}>
-                      {t(switchItemTypeKey(item.kind))}
-                    </Text>
-                  </View>
-                </View>
-                <EntryToggle
-                  theme={theme}
-                  checked={!isOff}
-                  disabled={rowDisabled}
-                  compact={compact}
-                  switchId={`profile-switch-${item.id}`}
-                  accessibilityLabel={t("profileSwitchA11y", { name: item.name })}
-                  onToggle={() => {
-                    if (!rowDisabled) onToggleItem(item.id);
-                  }}
-                />
-              </View>
-              {subHint ? (
-                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-                  {subHint}
-                </Text>
-              ) : null}
-            </View>
-          );
-        })
-      )}
-    </ScrollView>
+    <ServerSwitchList
+      theme={theme}
+      compact={compact}
+      rows={rows}
+      idPrefix="profile-switch"
+      emptyTestId="profile-switches-search-empty"
+      maxHeight={maxHeight}
+      onToggleItem={onToggleItem}
+    />
   );
 }
 
