@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.1] - 2026-12-08
+
+### Changed
+
+- Simplified the plugin registry overview pages and moved full details to the README.
+
 ## [0.11.0] - 2026-12-07
 
 ### Added

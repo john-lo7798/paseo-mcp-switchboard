@@ -81,14 +81,17 @@ paseo plugin add git:john-lo7798/paseo-mcp-switchboard
 
 - **登录方式（桌面与手机/远程）：** 登录分两步点击（**登录** → **在浏览器中授权**）。浏览器和 daemon 在同一台机器上时，授权后会跳回 `127.0.0.1` 自动完成。在手机或别的电脑上授权后，页面打不开是正常的——直接复制浏览器地址栏里的完整网址，回到 Paseo 展开 **从别的设备登录？**，粘贴后点 **完成登录**（需在 10 分钟内完成）。
 - **本机网关是什么：** 插件进程内起了一个只监听 `127.0.0.1` 的本机 HTTP 网关。每个 agent 拿到的都是本机网关地址和一个本地口令，该口令只对这个 agent 和对应的 OAuth 服务器有效。真正的 OAuth token 留在插件进程里并自动刷新。点服务器卡片「…」菜单里的 **断开** 会立即中断该服务器已打开的连接，点 **清除全部凭据** 会立即中断所有 OAuth 连接。停用或删除条目后，网关会拒绝发往该条目的新请求。已打开的连接会继续到它自己结束。
-- **凭据存在哪：** OAuth 凭据保存在 daemon 主机的 `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json`（`PASEO_HOME` 默认为 `~/.paseo`，目录权限 `700`，文件权限 `600`，不加密）。本插件按单用户主机设计，同一系统用户下的进程（包括 agent）都能读这个文件。
-- **吊销与卸载清理：** 只有你主动点 **断开** 或 **清除全部凭据** 时，插件才会通知服务方吊销授权。编辑、改名、停用或删除条目都不会自动吊销；不再使用的旧授权会列在 **OAuth 凭据** 区域，方便单独断开。卸载插件不会删掉 `credentials.json`，卸载前请先点 **清除全部凭据**，或卸载后手动删除该文件。
+- **凭据存在哪：** OAuth 和 Composio 凭据保存在 daemon 主机的 `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json`（`PASEO_HOME` 默认为 `~/.paseo`，目录权限 `700`，文件权限 `600`，不加密）。本插件按单用户主机设计，同一系统用户下的进程（包括 agent）都能读这个文件。
+- **吊销与卸载清理：** 只有你主动点 **断开** 或 **清除全部凭据** 时，插件才会通知服务方吊销授权。编辑、改名、停用或删除条目都不会自动吊销；不再使用的旧授权会列在 **OAuth 凭据** 区域，方便单独断开。卸载插件不会删掉 `credentials.json`，卸载前请先点 **清除全部凭据**（会一并清除 OAuth 凭据、Composio 凭据及 Composio 项目用户 ID），或卸载后手动删除该文件。
 
 ## Composio
 
-在总控台设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。项目密钥来自 Composio 开发者项目，用它连接的账号和网页登录后连接的账号互不相通。打开 **Composio 应用** 可以在顶部查看已连接的应用，也可以搜索应用、查看工具和管理账号。Paseo 守护进程从 `logos.composio.dev` 获取每个尚未缓存的 Logo，请求不带凭据。守护进程在本机把 Logo 画成 PNG，再发给客户端显示。列表独立加载，图标还在加载或取不到、画不出来时显示首字母。先点 **连接账号** 准备链接，再点 **打开授权页** 在浏览器里完成授权。账号改名通过 Composio API 完成，可用性可能随账号类型而异。
+在总控台设置中启用 **Composio MCP**，填写服务器名称，然后通过浏览器登录，或粘贴 `ak_` 项目密钥。浏览器登录依赖 Composio 的内部 CLI 接口，已连接账号与 Claude.ai、ChatGPT 里的 Composio For You 集成互通；`ak_` 项目密钥来自 Composio 开发者项目，用它连接的账号和网页登录后连接的账号互不相通。打开 **Composio 应用** 可以在顶部查看已连接的应用，也可以搜索应用、查看工具和管理账号。Paseo 守护进程从 `logos.composio.dev` 获取每个尚未缓存的 Logo，请求不带凭据。守护进程在本机把 Logo 画成 PNG，再发给客户端显示。列表独立加载，图标还在加载或取不到、画不出来时显示首字母。先点 **连接账号** 准备链接，再点 **打开授权页** 在浏览器里完成授权。账号改名通过 Composio API 完成，可用性可能随账号类型而异。
 
-有 Composio 凭据的主机会共用一个 Tool Router 会话，每个 agent 拿到的是本机网关地址和只对自己的 Composio 连接有效的本地口令。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出时会跳过 Composio 托管条目。关于工具数据和卸载前如何清理凭据，请参阅概览。
+有 Composio 凭据的主机会共用一个 Tool Router 会话，每个 agent 拿到的是本机网关地址和只对自己的 Composio 连接有效的本地口令。也可以把 `https://connect.composio.dev/mcp` 单独添加为普通 OAuth 服务器。导出时会跳过 Composio 托管条目。
+
+- **数据流向与额度说明：** 工具调用的参数和结果都会经过 Composio 服务器。Composio 保管关联应用的 OAuth token，默认工具调用日志最长保留一年；付费方案对覆盖的内容提供零数据保留（ZDR）。For You 免费个人方案标注每月 10,000 次工具调用，额度用完后会受限。[数据处理](https://docs.composio.dev/docs/security/token-custody) · [零数据保留](https://docs.composio.dev/docs/security/zero-data-retention) · [For You 价格](https://composio.dev/pricing/for-you)
+- **登录链接与退出：** 浏览器登录链接在最长 10 分钟内相当于密码，其中的 `cliKey` 可能留在浏览器历史记录里，请勿分享。API key 和 Tool Router 会话网址保存在 `$PASEO_HOME/plugin-data/mcp-switchboard/credentials.json` 中。退出 Composio 会删除本机 Composio 凭据，并请求关闭 Tool Router 会话、请求吊销个人密钥（项目密钥在其他地方仍有效）。卸载插件前请先点 **清除全部凭据**，或卸载后手动删除 `credentials.json`。
 
 ## 规则与限制
 
