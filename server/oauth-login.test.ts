@@ -60,6 +60,15 @@ for (const [metadata, discovery] of [["header", "oauth"], ["path", "oidc-insert"
   });
 }
 
+test("starts OAuth when dynamic client registration returns HTTP 200", async (t) => {
+  const fixture = await oauthFixture(t, { registrationStatus: 200 });
+  const { home } = await oauthHome(t);
+  const app = runtime(t, home, fixture.resource);
+  const prepared = await app.rpc(oauthStartRpc, { name: "managed" });
+  assert.equal(new URL(prepared.url).searchParams.get("client_id"), "fixture-client-1");
+  assert.equal((await app.rpc(oauthStatusRpc, {})).entries[0].pending?.url, prepared.url);
+});
+
 const oauthMetadataPath = "/.well-known/oauth-authorization-server";
 
 const protectedResourcePath = "/.well-known/oauth-protected-resource";

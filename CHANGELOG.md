@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.2] - 2026-12-09
+
+### Fixed
+
+- Fixed sign-in for OAuth servers such as Hostinger that return HTTP 200 instead of 201 when registering a client.
+
 ## [0.11.1] - 2026-12-08
 
 ### Changed
