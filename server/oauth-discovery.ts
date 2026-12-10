@@ -150,7 +150,9 @@ export async function registerOAuthClient(
     redirect_uris: [redirect],
     client_name: "Paseo MCP Switchboard",
   }, oauthFetch(resource, deadline));
-  const client = await oauth.processDynamicClientRegistrationResponse(response);
+  // Some registration endpoints return 200 where oauth4webapi expects 201.
+  const client = await oauth.processDynamicClientRegistrationResponse(response.status === 200
+    ? new Response(await response.arrayBuffer(), { status: 201, headers: response.headers }) : response);
   if (client.redirect_uris !== undefined && (!Array.isArray(client.redirect_uris)
     || !client.redirect_uris.some((uri) => typeof uri === "string" && sameRedirect(uri, redirect)))) {
     throw new OAuthFailure("oauthRegistrationRedirect");

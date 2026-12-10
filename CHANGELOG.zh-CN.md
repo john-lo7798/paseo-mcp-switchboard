@@ -4,6 +4,12 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.11.2] - 2026-12-09
+
+### 修复
+
+- 修复 Hostinger 等 OAuth 服务器在注册客户端时返回 HTTP 200 而非 201 导致无法登录的问题。
+
 ## [0.11.1] - 2026-12-08
 
 ### 变更

@@ -27,6 +27,7 @@ export async function oauthFixture(t: TestContext, options: {
   issuerRequired?: boolean;
   authorizationHost?: string;
   revocationEndpoint?: unknown;
+  registrationStatus?: number;
   colonCredentials?: boolean;
   legacyScope?: string;
   legacyChallengeStatus?: 401 | 403;
@@ -137,7 +138,7 @@ export async function oauthFixture(t: TestContext, options: {
     if (path === "/register") {
       state.registrations++;
       const data = JSON.parse(text);
-      return send(res, 201, {
+      return send(res, options.registrationStatus ?? 201, {
         client_id: opaque("fixture-client-" + state.registrations),
         client_secret: secrets.client,
         client_secret_expires_at: 0,
