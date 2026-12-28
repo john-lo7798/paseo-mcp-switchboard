@@ -26,10 +26,12 @@ export const testSubscription = defineSubscription({
     message: z.enum([
       "probeUnavailable", "probeRevisionChanged", "probeMissing", "probeInterrupted", "probeSseUnsupported",
       "probeSpawnFailed", "probeConnectFailed", "probeRedirect", "probeAuthRequired", "probeUnauthorized",
+      "probeForbidden", "probeHttpError",
       "probeInitializeFailed", "probeProtocolUnsupported", "probeListFailed", "probeTimedOut",
       "probeOAuthLogin", "probeOAuthDisabled", "probeComposioLogin", "probeComposioDisabled",
     ]).optional(),
     needsLogin: z.boolean().optional(),
+    status: z.number().optional(),
     stderrTail: z.string().optional(),
   }),
 });

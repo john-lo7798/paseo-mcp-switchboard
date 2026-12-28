@@ -951,6 +951,10 @@ test("server card status row displays probe failure reason and multi-tool succes
   const failureText = screen.text("probeAuthRequired");
   assert.equal(Boolean(failureText), true);
   assert.equal(failureText.props.numberOfLines, undefined);
+
+  await screen.press("probeNamed");
+  await act(async () => subscriptions.at(-1).onEvent({ ok: false, ms: 50, stage: "connect", message: "probeHttpError", status: 404 }));
+  assert.equal(Boolean(screen.text("probeHttpError 404")), true);
 });
 
 test("all rendered Lucide Icon names use PascalCase across cards, menus, probe status, and provider banners", async (t) => {

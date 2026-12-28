@@ -194,6 +194,25 @@ test("401 Bearer becomes needsLogin without returning the challenge or body", as
   assert.equal((await probeConnection({ type: "http", url: basic }, requested())).needsLogin, undefined);
 });
 
+test("reports HTTP error statuses separately from an unreachable server", async (t) => {
+  let status = 403;
+  const url = await httpFixture(t, (_req, res) => {
+    res.writeHead(status, { "WWW-Authenticate": 'Bearer error="insufficient_scope", realm="' + secret + '"' }).end(secret);
+  });
+  const run = async (managed = false) => {
+    const { ms: _ms, ...result } = testSubscription.event.parse(await probeConnection({ type: "http", url }, requested(), undefined, managed));
+    return result;
+  };
+  assert.deepEqual(await run(), { ok: false, stage: "auth", message: "probeForbidden" });
+  for (status of [404, 500, 502]) {
+    assert.deepEqual(await run(), { ok: false, stage: "connect", message: "probeHttpError", status });
+  }
+  assert.deepEqual(await run(true), { ok: false, stage: "connect", message: "probeHttpError", status });
+
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed"); });
+  assert.deepEqual(await run(), { ok: false, stage: "connect", message: "probeConnectFailed" });
+});
+
 test("rejects redirects and never sends the saved header to the redirect target", async (t) => {
   let targetCalls = 0;
   const target = await httpFixture(t, (_req, res) => { targetCalls++; res.writeHead(500).end(); });

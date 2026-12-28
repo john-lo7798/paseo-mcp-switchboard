@@ -267,7 +267,7 @@ export function createGateway(store: CredentialStore, oauth: OAuthManager, readS
       void handle(request, response).catch(() => {
         if (response.destroyed) return;
         if (response.headersSent) response.destroy();
-        else response.writeHead(502, { "Cache-Control": "no-store" }).end();
+        else response.writeHead(502, { "Cache-Control": "no-store", "X-Switchboard-Gateway-Error": "unreachable" }).end();
       });
     });
     return new Promise<typeof server>((resolve, reject) => {

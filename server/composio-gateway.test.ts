@@ -50,6 +50,26 @@ test("Composio gateway guards the route, retries only initialize without a sessi
   assert.equal((await app.probe()).message, "probeComposioDisabled");
 });
 
+test("Composio probe tells an upstream 502 apart from an unreachable upstream", async (t) => {
+  const fixture = composioFixture(t);
+  const { home } = await oauthHome(t);
+  const app = runtime(t, home);
+  t.mock.method(console, "error", () => {});
+  await app.rpc(composioKeyRpc, { apiKey: fixture.secrets.project });
+  const fixtureFetch = fetch;
+  let reachable = true;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input) !== fixture.mcpUrl(1)) return fixtureFetch(input, init);
+    if (!reachable) throw new TypeError("fetch failed");
+    return new Response(null, { status: 502, headers: { "X-Switchboard-Gateway-Error": "unreachable" } });
+  });
+  const { ms: _upstreamMs, ...upstream } = await app.probe();
+  assert.deepEqual(upstream, { ok: false, stage: "connect", message: "probeHttpError", status: 502 });
+  reachable = false;
+  const { ms: _networkMs, ...network } = await app.probe();
+  assert.deepEqual(network, { ok: false, stage: "connect", message: "probeConnectFailed" });
+});
+
 test("Composio streams past 120 seconds and 16 MiB until the client disconnects", { timeout: 5000 }, async (t) => {
   const fixture = composioFixture(t);
   const { home } = await oauthHome(t);

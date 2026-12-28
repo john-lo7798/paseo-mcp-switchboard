@@ -126,6 +126,25 @@ test("probe uses the gateway and status, export, failures and logs expose no fix
   assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [["[switchboard] oauth exchange failed: unsupportedOperation (127.0.0.1)"]]);
 });
 
+test("OAuth probe tells an upstream 502 apart from an unreachable upstream", async (t) => {
+  const fixture = await oauthFixture(t);
+  const { home } = await oauthHome(t);
+  const app = runtime(t, home, fixture.resource);
+  await login(app, fixture);
+  const fixtureFetch = fetch;
+  let reachable = true;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input) !== fixture.resource) return fixtureFetch(input, init);
+    if (!reachable) throw new TypeError("fetch failed");
+    return new Response(null, { status: 502, headers: { "X-Switchboard-Gateway-Error": "unreachable" } });
+  });
+  const { ms: _upstreamMs, ...upstream } = (await app.probe())[0];
+  assert.deepEqual(upstream, { ok: false, stage: "connect", message: "probeHttpError", status: 502 });
+  reachable = false;
+  const { ms: _networkMs, ...network } = (await app.probe())[0];
+  assert.deepEqual(network, { ok: false, stage: "connect", message: "probeConnectFailed" });
+});
+
 test("colon-delimited OAuth tokens survive exchange, reload, gateway forwarding and refresh", async (t) => {
   const fixture = await oauthFixture(t, { colonCredentials: true });
   const { home, file } = await oauthHome(t);

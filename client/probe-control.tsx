@@ -153,7 +153,7 @@ function Result({ result, theme }: { result: ProbeResult; theme: Theme }) {
     >
       <Text style={{ color: result.ok ? colors.statusSuccess : colors.statusDanger, fontWeight: "600" }}>
         {result.ok ? t("probeSucceeded", { total: result.toolCount ?? 0, ms: result.ms })
-          : t(result.message ?? "probeConnectFailed")}
+          : t(result.message ?? "probeConnectFailed", { status: result.status ?? "" })}
       </Text>
       {server ? <Text style={{ color: colors.foregroundMuted }}>{server}</Text> : null}
       {result.protocolVersion ? (
@@ -230,7 +230,7 @@ export function ProbeDetails({ result, theme }: { result?: ProbeResult; theme: T
     >
       {!result.ok ? (
         <Text style={{ color: colors.statusDanger, fontSize: 12, fontWeight: "600" }}>
-          {t(result.message ?? "probeConnectFailed")}
+          {t(result.message ?? "probeConnectFailed", { status: result.status ?? "" })}
         </Text>
       ) : null}
       {server ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{server}</Text> : null}
