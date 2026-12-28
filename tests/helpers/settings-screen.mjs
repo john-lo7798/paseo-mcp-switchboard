@@ -155,6 +155,7 @@ mock.module("@getpaseo/plugin/client", { namedExports: {
       : key === "composioConnectedAccountMany" ? `${key} ${params.total}`
       : key === "probeEnvKeys" ? `${key} ${params.total} ${params.names}`
       : key === "exportSelectedCount" ? `${key} ${params.selected}/${params.total}`
+      : key === "probeHttpError" ? `${key} ${params.status}`
       : key === "entryIssue" ? `${key} ${params.name} ${params.reason}`
       : params?.sources ? `${key} ${params.sources}` : key,
   }),

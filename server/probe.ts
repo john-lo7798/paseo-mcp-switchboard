@@ -27,7 +27,7 @@ type Stage = NonNullable<ProbeResult["stage"]>;
 type ProbeCode = NonNullable<ProbeResult["message"]>;
 
 class ProbeFailure extends Error {
-  constructor(readonly stage: Stage, readonly code: ProbeCode, readonly needsLogin = false) {
+  constructor(readonly stage: Stage, readonly code: ProbeCode, readonly needsLogin = false, readonly status?: number) {
     super(code);
   }
 }
@@ -157,7 +157,10 @@ function httpTransport(config: HttpConfig, signal: AbortSignal, managed: boolean
           const bearer = /(?:^|,)\s*Bearer(?:\s|,|$)/i.test(challenge);
           throw new ProbeFailure("auth", bearer ? "probeAuthRequired" : "probeUnauthorized", bearer);
         }
-        if (!response.ok) throw new ProbeFailure("connect", "probeConnectFailed");
+        if (response.status === 403) throw new ProbeFailure("auth", "probeForbidden");
+        // The local gateway answers 502 when it cannot reach the upstream server.
+        if (managed && response.status === 502) throw new ProbeFailure("connect", "probeConnectFailed");
+        if (!response.ok) throw new ProbeFailure("connect", "probeHttpError", false, response.status);
         return;
       }
 
@@ -308,6 +311,7 @@ export async function probeConnection(config: McpServerConfig, parent: AbortSign
       : error instanceof ProbeFailure ? error : new ProbeFailure(stage, code);
     result = { ok: false, ms: elapsed(), stage: failure.stage, message: failure.code };
     if (failure.needsLogin) result.needsLogin = true;
+    if (failure.status !== undefined) result.status = failure.status;
   } finally {
     await transport?.close(version);
   }

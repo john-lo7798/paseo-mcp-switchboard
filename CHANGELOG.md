@@ -4,6 +4,12 @@ All notable changes to **MCP Switchboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.3] - 2026-12-27
+
+### Fixed
+
+- Connection tests no longer report "Could not reach the server" when the server responds with an HTTP error. A 403 now points to missing token or account permissions, and other errors show their status code.
+
 ## [0.11.2] - 2026-12-09
 
 ### Fixed
