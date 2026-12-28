@@ -15,8 +15,17 @@ test("forwards only allowed headers, single-flights a 401 refresh, and respects 
   const config = await managedConfig(app);
   assert.equal(config.alwaysLoad, true);
   assert.match(config.headers?.Authorization ?? "", /^Bearer [\da-f]{64}$/);
-  const bodyTooLarge = await fetch(config.url, { method: "POST", headers: config.headers, body: Buffer.alloc(5 * 1024 * 1024 + 1) });
-  assert.equal(bodyTooLarge.status, 413);
+  const forwarded = () => fixture.calls.filter(({ path }) => path === "/workspace/mcp").length;
+  const before = forwarded();
+  const bodyTooLarge = fetch(config.url, { method: "POST", headers: config.headers, body: Buffer.alloc(5 * 1024 * 1024 + 1) });
+  if (process.platform === "win32") {
+    // Windows may reset the connection before the client reads the 413.
+    const status = await bodyTooLarge.then((response) => response.status, () => "reset");
+    assert.ok(status === 413 || status === "reset", String(status));
+  } else {
+    assert.equal((await bodyTooLarge).status, 413);
+  }
+  assert.equal(forwarded(), before);
   fixture.invalidated.add(fixture.state.access);
   const responses = await Promise.all(Array.from({ length: 4 }, () => useMcp(config)));
   for (const response of responses) {
