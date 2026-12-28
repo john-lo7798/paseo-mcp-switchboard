@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Connection tests no longer report "Could not reach the server" when the server responds with an HTTP error. A 403 now points to missing token or account permissions, and other errors show their status code.
+- Clearer connection test errors: a 403 now points to missing token or account permissions, and errors such as 404, 429 or 500 show their status code instead of "Could not reach the server". Existing sign-in and authentication messages are unchanged.
 
 ## [0.11.2] - 2026-12-09
 

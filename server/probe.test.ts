@@ -207,8 +207,7 @@ test("reports HTTP error statuses separately from an unreachable server", async 
   for (status of [404, 500, 502]) {
     assert.deepEqual(await run(), { ok: false, stage: "connect", message: "probeHttpError", status });
   }
-  // The local gateway answers 502 when it cannot reach the upstream server.
-  assert.deepEqual(await run(true), { ok: false, stage: "connect", message: "probeConnectFailed" });
+  assert.deepEqual(await run(true), { ok: false, stage: "connect", message: "probeHttpError", status });
 
   t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed"); });
   assert.deepEqual(await run(), { ok: false, stage: "connect", message: "probeConnectFailed" });

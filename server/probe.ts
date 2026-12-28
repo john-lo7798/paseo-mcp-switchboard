@@ -158,8 +158,8 @@ function httpTransport(config: HttpConfig, signal: AbortSignal, managed: boolean
           throw new ProbeFailure("auth", bearer ? "probeAuthRequired" : "probeUnauthorized", bearer);
         }
         if (response.status === 403) throw new ProbeFailure("auth", "probeForbidden");
-        // The local gateway answers 502 when it cannot reach the upstream server.
-        if (managed && response.status === 502) throw new ProbeFailure("connect", "probeConnectFailed");
+        // The local gateway marks its own 502 to tell it apart from one sent by the upstream server.
+        if (managed && response.headers.has("X-Switchboard-Gateway-Error")) throw new ProbeFailure("connect", "probeConnectFailed");
         if (!response.ok) throw new ProbeFailure("connect", "probeHttpError", false, response.status);
         return;
       }
