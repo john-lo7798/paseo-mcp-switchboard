@@ -9,10 +9,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [22, 26]
     steps:
       - uses: actions/checkout@v6
@@ -24,4 +26,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Client grep audit
+        shell: bash
         run: '! grep -nE "\b(document|window|localStorage|navigator)\.|\bAlert\.|<div|<span|onClick" client/*.tsx index.client.tsx'
